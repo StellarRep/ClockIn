@@ -4,7 +4,7 @@
 
 ClockIn is an open-source Android app for freelancers and clients to agree on work, hold payment in escrow, and settle when the work is approved. The **Solana Devnet** workflow supports SOL, USDC, and test $SKR, with encrypted contract chat and deliverables and on-chain worker ratings. Configured Android builds also offer **Stellar Testnet USDC** through Trustless Work’s Soroban escrow.
 
-[Solana Mobile hackathon demo](https://youtu.be/23zOQ4CJjik) · [Android hackathon APK](https://github.com/adewuyito/ClockIn/releases/latest) · [Solana verification](docs/VERIFICATION.md)
+[Solana Mobile hackathon demo](https://youtu.be/23zOQ4CJjik) · [Android hackathon APK](https://github.com/adewuyito/ClockIn/releases/latest) · [Solana verification](docs/VERIFICATION.md) · [Contributing](CONTRIBUTING.md)
 
 ## Stellar escrow in ClockIn
 
