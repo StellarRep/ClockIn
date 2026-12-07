@@ -56,7 +56,7 @@ This track was forked from [StellarRep](https://github.com/StellarRep/StellarRep
 - Juror arbitration is built but disabled (`JURY_ENABLED = false`; `CLOCKIN_ENABLE_JURY` in the app).
 - The program is deployed on Devnet at `FKicZKbepmiwj2rTnPrHNRBPAja3G5gSvi7KFkjHdEt9`, and 33 TS tests pass via `anchor test`.
 - The standalone `submit_review` is removed in source, but the deployed program still has it until the next upgrade.
-- App features: escrow in SOL, USDC and test-$SKR; pay-and-review in one instruction; on-chain reputation lookup; E2EE contract chat (AES-GCM in Firestore, keys derived from wallet-attested X25519); encrypted deliverables (Irys Devnet); a Seeker badge from the real mainnet $SKR Guardian stake (read-only); QR scanning; an offline Drift cache (schema v13).
+- App features: escrow in SOL, USDC and test-$SKR; pay-and-review in one instruction; on-chain reputation lookup; E2EE contract chat (AES-GCM in Firestore, keys derived from wallet-attested X25519); encrypted deliverables (Irys Devnet); a Seeker badge from the real mainnet $SKR Guardian stake (read-only); QR scanning; an offline Drift cache (schema v15).
 - Authoritative sources:
   - `docs/STATUS.md`: what is shipped, what is switched off, and what is only planned.
   - `docs/VERIFICATION.md` and `docs/test-evidence/`: pinned results.
