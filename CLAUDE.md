@@ -1,94 +1,121 @@
 # ClockIn — Project Context for Claude Code
 
-> Forked from [StellarRep](https://github.com/StellarRep/StellarRep) — same core idea (portable, on-chain reputation for gig/freelance workers), retargeted from Stellar/Soroban/Swift to **Solana Mobile**. The two projects are unrelated going forward; don't cross-reference StellarRep's repos as if they're still part of this one.
+ClockIn gives gig and freelance workers a **portable payment and reputation record**. Clients pay through escrow, and settled jobs build a reputation that isn't locked inside one marketplace's database. The repo lives at [StellarRep/ClockIn](https://github.com/StellarRep/ClockIn).
 
-## What this is
+The project has two tracks in one repo:
 
-A mobile-first Solana dApp that gives gig and freelance workers a **portable, on-chain reputation record** — job counts and ratings that live on-chain instead of being locked inside one marketplace's private database. Built for **[CLOCK IN](https://solanamobile.radiant.nexus/)**, a Solana Mobile hackathon run by RadiantsDAO (Sept 8 – Oct 8, $135K in prizes) — a mobile-first, Solana-native dApp is the whole point of the event, so this project's shape follows from that: Android target (Solana Mobile Stack requires it), Mobile Wallet Adapter for signing, an Anchor program for the on-chain state.
+| Track | State | Network |
+|---|---|---|
+| **Stellar: USDC work escrow (active)** | Being built in the open as a [Drips Wave](https://docs.drips.network/wave/) project. Testnet beta, then an invited pilot, then a limited Mainnet pilot. | Stellar **Testnet** |
+| **Solana Mobile (finished)** | Built for the CLOCK IN hackathon (RadiantsDAO, Sept–Oct 2026). Complete and deployed. Release readiness is tracked separately in issue #39. | Solana **Devnet** |
 
-## Why this concept carries over
+New work goes on the Stellar track unless the user says otherwise.
 
-StellarRep's actual insight — reputation portability is worth more than any one marketplace's walled-garden rating system — doesn't depend on which chain it's built on. What changes moving to Solana Mobile:
-- **Native iOS/SwiftUI → Flutter.** Solana Mobile Stack (Seeker/Saga, the dApp Store, Mobile Wallet Adapter) is Android-first; Swift can't target Android at all. Flutter gets Android (required) with iOS as a side effect (not the point here).
-- **Soroban/Rust contract → Anchor/Rust program.** Same language, different runtime and account model — Solana's account-based storage means the contract design isn't a drop-in port, it needed rethinking; see `docs/PROGRAM_SPEC.md` (renamed from `CONTRACT_SPEC.md`, rewritten for Anchor's account model — notably, no on-chain review-index list, since `getProgramAccounts`+`memcmp` replaces what Soroban needed a `ReviewIds` vector for).
-- **stellar-ios-mac-sdk → `solana` (Dart) + `solana_mobile_client`.** The latter is specifically Mobile Wallet Adapter — the actual mechanism by which this app gets a signature without ever holding a private key itself, which is the point of building for Solana *Mobile* specifically rather than just Solana.
-- **One thing added that StellarRep didn't have: `drift` local persistence.** An offline-first cache of on-chain state (`WorkerProfiles`, `Reviews`, `DraftReviews` — see `app/lib/core/database/app_database.dart`) so the app is usable with a flaky connection, with pending review drafts that sync once back online. Worth deciding early (Phase 1) how aggressively this cache is trusted vs. always re-verified against the chain.
+## Stellar track (active)
 
-## Why single-repo, unlike StellarRep
+**How it works.** A client and a worker agree on a job with one deliverable and one payout in Testnet USDC. Escrow uses [Trustless Work](https://docs.trustlesswork.com/)'s single-release Soroban escrow, not a ClockIn contract. The lifecycle has five signed actions: create, fund, mark ready (worker), approve, and release (client). A payout counts as paid only after the release verifier confirms the worker's USDC transfer on-chain.
 
-StellarRep split into 4 repos (app/contracts/docs/umbrella) for the Stellar Wave Program's longer-horizon review process. This is a 1-month hackathon with a solo-ish pace — one repo judges can clone and run, less overhead to maintain. Don't split it.
+**Where the code is:**
+- `stellar/` is a Node ≥22.13 ES-module companion with no bundler. Its only runtime dependency is `@stellar/stellar-sdk`, and it shells out to the `stellar` CLI to decode XDR and compute hashes.
+  - `server.mjs` + `web/` serve the browser version on loopback:8787, signed with Freighter/Varial.
+  - `mobile-server.mjs` is the HTTPS API for Android (`/mobile/v1`). It handles wallet challenge sign-in (`wallet-auth.mjs`) and stores jobs in `node:sqlite` (`mobile-store.mjs`).
+  - `escrow.mjs`, `mobile-chain.mjs` and `testnet.mjs` hold transaction preparation, signer and amount checks, and the Testnet constants (RPC, passphrase, USDC issuer and SAC).
+  - `verify-release.mjs` checks a release transaction against the expected net payout.
+  - The Trustless Work API key stays server-side in `CLOCKIN_TRUSTLESS_WORK_API_KEY`. Users sign unsigned XDR with their own wallet.
+- `app/lib/core/stellar/` is the Flutter side: the WalletConnect signer (`stellar_wallet.dart`), the API client, the job model and flow, signing-request validation, and USDC trustline/balance readiness checks. The screens are `features/contracts/stellar_jobs_screen.dart`, the "Pay with Stellar USDC" option in the create form, and `features/settings/stellar_receipt_screen.dart` + `stellar_wallet_screen.dart`.
+- The Stellar payment UI requires `--dart-define=CLOCKIN_WALLETCONNECT_PROJECT_ID=…` and `--dart-define=CLOCKIN_STELLAR_API_URL=…`. The separate receipt-check screen uses `--dart-define=CLOCKIN_STELLAR_RECEIPT_URL=…`.
 
-## Current status
+**Docs:** `docs/STELLAR_WAVE_PLAN.md` covers the design, integration points and verification history. `docs/STELLAR_ANDROID_TESTNET.md` covers running the mobile API and the two-wallet Android walkthrough, and records the live five-transaction Testnet run. `CONTRIBUTING.md` is the contributor quickstart.
 
-**Phase 0, 1, 2 — done. Phase 5/6-shaped app-core work landed ahead of schedule (see caveat below).** What actually exists right now:
+**Status (2026-12-08):**
+- Issues #1–#9 are done. Android can connect a Testnet wallet, check USDC readiness, create/fund/mark-ready/approve/release, recover pending transactions after a restart, and show a verified receipt.
+- A live HTTPS API run with two disposable Testnet wallets succeeded (1.994 USDC to the worker, 0.006 protocol fee).
+- Issue #10, the two-phone Varial walkthrough, is still open.
+- The current escrow assigns the client as dispute resolver. Worker acceptance, shared agreement terms, and refund or dispute actions are still open work. Resolve the policy in #28 and implement it in #29 before treating this flow as protection against an uncooperative participant.
 
-- `program/` — the Anchor program **exists, builds, and is fully tested**. `program/programs/reputation/src/lib.rs` implements **19 instructions**: `register_worker`, seven native-SOL escrow instructions, three $SKR SPL-token escrow instructions, and eight dispute instructions — across `WorkerProfile`, `Review`, `EscrowContract`, `EscrowVault`, `SplitProposal`, and `DisputeCase` accounts. Disputes settle between the parties; a 50/50 split needs **both** (`propose_split` → the other party accepts). **Juror arbitration is built but disabled** (`JURY_ENABLED = false` on-chain, `CLOCKIN_ENABLE_JURY` in the app) until jurors are protocol-selected — see `docs/ARCHITECTURE.md`. Full test suite (**33 TS tests** via `anchor test`) passes genuinely. Deployed to Solana Devnet at `FKicZKbepmiwj2rTnPrHNRBPAja3G5gSvi7KFkjHdEt9` (slot 508848800, size 565,296 bytes, verified 2026-10-08).
+**Open work:**
+- #15–#18 are small and contributor-sized.
+- #20–#38 are the roadmap: Testnet beta, then refunds and disputes, then the invited pilot, then the Mainnet pilot. Each roadmap issue is tagged `<!-- clockin-roadmap-2026-12:XX -->`.
+- Anyone can pick up any open issue, including the roadmap ones.
 
-  **Building the program requires regenerating the IDL** — `cargo build-sbf` does not emit one, and a stale `target/idl/reputation.json` makes TS tests fail on instructions the program actually implements. Also note `anchor test` exits 0 even when tests fail. See `docs/ARCHITECTURE.md`.
-- `app/` — a production-grade Flutter app targeting Solana Mobile: full core layer (`core/solana/wallet_adapter.dart` — MWA v2.0 connect/sign, zero key custody; `core/solana/contract_service.dart` + `reputation_service.dart`; `core/database/` — Drift SQLite local cache **v13** with `WorkerProfiles`, `Reviews`, `DraftReviews`, `RecentLookups`, `EscrowContracts`, `DraftContracts`, `SeekerAttestations`, `DisputeCases`, `DeliverableSubmissions`, and `UserEncryptionKeys`; `core/providers/app_providers.dart` — reactive Riverpod streams).
-- **All Stitch design screens implemented with high fidelity:** Contracts List, Create Contract, Contract Detail, Contract Share, Release & Review Modal, My Profile, Look Up Worker, Worker Profile, Submit Review, Settings & Network, Contract Chat.
-- **Camera QR Scanner (ClockIn#1 resolved):** Real-time camera viewfinder (`QrScannerSheet`) powered by `mobile_scanner` that parses raw base58 Solana public keys, Solana Pay URIs (`solana:<addr>?amount=...`), and contract deep links across all inputs.
-- **Micro-Interactions & Brand Polish:** Custom branded launcher icon across all densities, tactile `HapticFeedback` on selections and settlements, and celebratory spring scale-up with radial sparkle burst (`CelebrationBadge`) upon atomic settlement.
-- **Encrypted contract chat:** `core/services/contract_chat_crypto.dart` + `contract_chat_service.dart`, `features/contracts/contract_chat_screen.dart`. Messages live in Firestore `contracts/{id}/messages` as AES-GCM ciphertext under a per-contract key both parties derive from their wallet-attested X25519 keys; no Drift table (Firestore's offline cache handles it). Not yet evidence-grade for disputes (shared key; per-message signing is the planned fix). See `docs/ARCHITECTURE.md`.
-- **Offline Persistence & Recovery:** Full Drift SQLite offline draft recovery sheets for both contracts and reviews.
-- `flutter analyze lib/ test/` (0 issues), `flutter test` (**176/176 passing**) verified on 2026-10-12 at commit `00a58b7`, with saved output in `docs/test-evidence/` and reproduction steps in `docs/VERIFICATION.md`; `flutter build apk --release` (**83.7MB**) verified 2026-10-08. Firestore rules: 33/33 emulator tests (`firestore-tests/rules.test.js`).
+### Drips Wave conventions
 
-  Two caveats on that: analyze the paths explicitly — a bare `flutter analyze` also walks `build/`, where vendored plugin sources produce ~296 spurious errors. And the release APK falls back to the **debug keystore** unless `app/android/key.properties` exists (see `app/android/key.properties.example`); a debug-signed APK cannot be published to the dApp Store or Play.
-- Toolchain: multiple Solana/Agave releases coexist on this machine and which is active can drift between sessions — don't trust a hardcoded version here, re-check with `solana --version`. See `docs/ARCHITECTURE.md` for the AVM proxy quirk, the `anchor test` (TS) vs. Rust-native testing decision, and the `--arch` build requirement.
+- Issues are written so a contributor can finish them with their own Testnet wallets: a short problem statement, checkbox **Acceptance criteria**, and a **Starting point** that names files and test fixtures. Follow [Drips' issue guide](https://www.drips.network/blog/posts/creating-meaningful-issues).
+- PRs come from forks on branches named `<github-user>/<short-description>`, include `Closes #N`, and list the checks that were run. Keep each diff to one issue, with no unrequested refactors (see `CONTRIBUTING.md`).
+- The three offline suites must pass without a wallet or API key: Flutter, Firestore rules, and `npm --prefix stellar test` (which needs the `stellar` CLI on `PATH`).
 
-The 8-phase plan is in `docs/ROADMAP.md` (Mobile Wallet Adapter pulled forward to Phase 4, ahead of full program integration, since it's the hackathon's actual differentiator). Update this section as those phases actually complete.
+## Solana Mobile track (finished)
+
+This track was forked from [StellarRep](https://github.com/StellarRep/StellarRep) and retargeted to Solana Mobile for the CLOCK IN hackathon. It uses Flutter (Android first) and Mobile Wallet Adapter (`solana_mobile_client`, so the app holds no keys), with an Anchor program for on-chain state.
+
+- `program/programs/reputation/src/lib.rs` (Anchor 1.2.0) has 19 instructions:
+  - `register_worker`
+  - native-SOL escrow
+  - $SKR and USDC SPL escrow
+  - bilateral disputes, where a 50/50 split needs `propose_split` plus acceptance from the other party
+- Juror arbitration is built but disabled (`JURY_ENABLED = false`; `CLOCKIN_ENABLE_JURY` in the app).
+- The program is deployed on Devnet at `FKicZKbepmiwj2rTnPrHNRBPAja3G5gSvi7KFkjHdEt9`, and 33 TS tests pass via `anchor test`.
+- The standalone `submit_review` is removed in source, but the deployed program still has it until the next upgrade.
+- App features: escrow in SOL, USDC and test-$SKR; pay-and-review in one instruction; on-chain reputation lookup; E2EE contract chat (AES-GCM in Firestore, keys derived from wallet-attested X25519); encrypted deliverables (Irys Devnet); a Seeker badge from the real mainnet $SKR Guardian stake (read-only); QR scanning; an offline Drift cache (schema v15).
+- Authoritative sources:
+  - `docs/STATUS.md`: what is shipped, what is switched off, and what is only planned.
+  - `docs/VERIFICATION.md` and `docs/test-evidence/`: pinned results.
+  - `docs/ARCHITECTURE.md`: toolchain quirks.
+  - `docs/PROGRAM_SPEC.md`, `docs/SECURITY_FINDINGS.md`: program spec and known issues K1–K9.
+
+Program build quirks:
+- Build with `cargo build-sbf --arch v1`.
+- `cargo build-sbf` doesn't emit an IDL. A stale `target/idl/reputation.json` makes TS tests fail on instructions that do exist, so regenerate the IDL after building.
+- `anchor test` exits 0 even when tests fail.
+
+## Checks
+
+```bash
+cd app && flutter pub get && flutter analyze lib/ test/ && flutter test   # scope analyze; bare `flutter analyze` walks build/ (~296 bogus errors)
+npm --prefix stellar ci && npm --prefix stellar test                       # offline fixtures; needs `stellar` CLI on PATH
+# Firestore rules: see CONTRIBUTING.md (emulator, Java 21, firebase-tools 15.34.1)
+```
+
+- CI is `.github/workflows/tests.yml`, which pins Flutter 3.44.8 and actions by SHA. Local Flutter or Node versions may be newer, so if a result differs from CI, suspect version drift first.
+- A release APK falls back to the debug keystore unless `app/android/key.properties` exists. A debug-signed APK can't ship.
 
 ## Tech stack
 
-| Layer | Choice | Notes |
-|---|---|---|
-| On-chain program | Rust + `anchor-lang` 1.2.0 | Scaffolded by hand (no `anchor init`), built with `cargo build-sbf --arch v1` (the explicit `--arch` is required — see `docs/ARCHITECTURE.md`). Anchor CLI 1.2.0 (via `avm`) drives `anchor test`/`anchor deploy` against `program/Anchor.toml`; 10/10 tests pass. Versions are a snapshot — re-resolve at build time; if reinstalling Anchor, note its canonical repo has moved orgs before (`otter-sec/anchor` as of last check, not `coral-xyz`/`solana-foundation`). Full toolchain detail + quirks in `docs/ARCHITECTURE.md`. |
-| App | Flutter (Dart) + Riverpod | Targets Android primarily (Solana Mobile Stack requirement); other platforms Flutter scaffolds by default (iOS/macOS/Linux/Windows/web) are incidental, not the goal. State management: `flutter_riverpod`. |
-| Solana connectivity | [`solana`](https://pub.dev/packages/solana) (Dart RPC/tx SDK) | |
-| Wallet / signing | [`solana_mobile_client`](https://pub.dev/packages/solana_mobile_client) | Mobile Wallet Adapter — the app never holds a private key; it asks an installed wallet app (e.g. Phantom, Solflare) to sign via MWA's intent-based protocol. This is the actual "mobile-native" part of the submission, not incidental. |
-| Local persistence | [`drift`](https://pub.dev/packages/drift) / `drift_flutter` | Offline-first cache of on-chain state; see the note above on trust/re-verification. |
-| Network target (MVP) | Solana **Devnet** only — one read-only exception | No mainnet keys, no real funds, and no mainnet *writes* anywhere in this repo. **Single deliberate exception (decided 2026-10-06):** Seeker attestation *reads* a wallet's $SKR Guardian stake from Solana Mobile's mainnet staking program (`SKRskrmt…94BZ`), because that is where real users stake. It is read-only RPC — no keypair, no signing, no transactions. See `app/lib/core/solana/skr_staking.dart` and the "Seeker attestation" section of `docs/ARCHITECTURE.md`. |
+| Layer | Choice |
+|---|---|
+| App | Flutter (Dart) + Riverpod, Android first. Other scaffolded platforms are incidental. |
+| Stellar | `@stellar/stellar-sdk` + `stellar` CLI in `stellar/`; Trustless Work Core API (Testnet, single-release); WalletConnect to Varial/Freighter on Android; Circle Testnet USDC (`GBBD47IF…FLA5`, SAC `CBIELTK6…DAMA`) |
+| Solana | `solana` Dart SDK, `solana_mobile_client` (MWA), Anchor 1.2.0 program |
+| Local data | `drift` SQLite cache in the app; `node:sqlite` job store in the Stellar mobile API |
+| Backend services | Firestore (chat, notifications; rules tested in `firestore-tests/`) |
 
 ## Ground rules
 
-1. **Devnet only until told otherwise.** Never wire in a mainnet keypair or prompt the user for one. The only mainnet access is the read-only $SKR stake lookup for Seeker attestation (see Tech stack) — don't extend mainnet use beyond reads without a fresh, explicit decision.
-2. **Don't trust hardcoded versions/URLs in these docs.** The Solana/Anchor ecosystem moves fast (Anchor's own canonical repo has moved between orgs already). Resolve current versions and repo locations at build time, not from what's written here.
-3. **Small, real, and working beats large and mocked.** Same as StellarRep — hackathon judges look for genuine functionality. A 2-instruction Anchor program that actually deploys and a wallet-signed transaction that actually lands on devnet beats a polished UI with no chain behind it.
-4. **Mobile-native is the point, not a checkbox.** This hackathon is specifically about Solana *Mobile* — Mobile Wallet Adapter actually working end-to-end (real signing via an installed wallet app, not a hardcoded keypair in the app) is probably worth more to judges than any other single feature.
-5. **This doc set is a starting frame, not gospel.** Where reality contradicts what's written here, follow reality and update the doc to match. Stale docs are worse than no docs — this file was itself stale until this rewrite; don't let it happen again.
+1. **Test networks only, unless the user explicitly decides otherwise.** Stellar work runs on **Testnet** and Solana on **Devnet**. Never wire in a mainnet secret key or ask the user for one. There is one existing exception: the read-only mainnet $SKR stake lookup for the Seeker badge (`app/lib/core/solana/skr_staking.dart`). Stellar Mainnet is a roadmap goal (#31–#35) and needs its own config isolation and review first. Don't take shortcuts toward it.
+2. **Keep secrets out of the repo and the app.** The Trustless Work API key, TLS keys and mint authorities stay in server or build environments. Users sign with their own wallets.
+3. **Re-check versions and URLs.** The Solana, Anchor, Stellar and Trustless Work ecosystems move quickly: the Trustless Work API has versioned routes, Testnet resets, and the factory contract ID has to be confirmed. Resolve these at build time instead of trusting this file.
+4. **Small, real and working beats large and mocked.** A verified Testnet transaction is better than polished UI with nothing behind it. Only mark a payment paid after on-chain verification.
+5. **Keep docs current.** If the code contradicts this file or `docs/`, follow the code and update the doc in the same change.
 
-## Where things live
+## Layout
 
 ```
-ClockIn/                        (single repo — no split)
-├── CLAUDE.md                   ← you are here
-├── docs/
-│   ├── ROADMAP.md                ← rewritten — fresh 8-phase plan for Anchor + Flutter + the hackathon deadline
-│   ├── ARCHITECTURE.md           ← rewritten — Anchor/Flutter/MWA architecture, data flows, non-goals
-│   ├── PROGRAM_SPEC.md           ← rewritten — Anchor program spec (renamed from CONTRACT_SPEC.md)
-│   └── APP_SPEC.md               ← rewritten — Flutter app spec (several real decisions, 
-│                                      e.g. state management and the review-handoff mechanism, 
-│                                      deliberately left open for the phase that reaches them, not pre-decided)
-├── app/                          ← Flutter project (see Tech stack above)
-│   ├── pubspec.yaml
-│   ├── lib/
-│   │   └── core/database/app_database.dart   ← Drift schema, already started
-│   ├── android/                 ← the platform that actually matters for this hackathon
-│   └── test/
-└── program/                     ← the Anchor program (hand-scaffolded Cargo workspace, no Anchor.toml yet)
-    ├── Cargo.toml               ← workspace root
-    ├── reputation-keypair.json  ← gitignored — program keypair, devnet only
-    └── programs/reputation/
-        ├── Cargo.toml
-        └── src/lib.rs           ← register_worker + escrow + dispute instructions
+ClockIn/
+├── CLAUDE.md, CONTRIBUTING.md, README.md, LICENSE
+├── .github/workflows/tests.yml   CI: Flutter, Firestore rules, Stellar fixtures
+├── stellar/                      Node companion + mobile API for Trustless Work escrow (Testnet)
+├── app/                          Flutter app (Solana + Stellar)
+│   └── lib/core/{solana,stellar,database,providers,services}/, lib/features/
+├── program/                      Anchor program (Solana Devnet)
+├── firestore-tests/              Firestore rules emulator suite
+├── firestore.rules
+└── docs/                         STELLAR_*, STATUS, VERIFICATION, ARCHITECTURE, PROGRAM_SPEC, SECURITY_FINDINGS, ROADMAP (Solana)
 ```
 
-## Useful external references
+## References
 
-- Hackathon: https://solanamobile.radiant.nexus/
-- Solana Mobile Stack docs: https://docs.solanamobile.com/
-- Mobile Wallet Adapter spec: https://docs.solanamobile.com/mobile-wallet-adapter/overview
-- Anchor docs (installation, current version): https://www.anchor-lang.com/docs/installation
-- `solana` Dart package: https://pub.dev/packages/solana
-- `solana_mobile_client` Dart package: https://pub.dev/packages/solana_mobile_client
-- `drift` (Flutter/Dart persistence): https://drift.simonbinder.eu/
+- Drips Wave: https://docs.drips.network/wave/ (maintainers: `/wave/maintainers/participating-in-a-wave/`)
+- Trustless Work: https://docs.trustlesswork.com/
+- Stellar docs (RPC, networks, Soroban): https://developers.stellar.org/docs
+- Stellar Flutter SDK (candidate for RPC reads): https://github.com/Soneso/stellar_flutter_sdk
+- Solana Mobile: https://docs.solanamobile.com/ · Anchor: https://www.anchor-lang.com/docs

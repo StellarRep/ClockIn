@@ -47,6 +47,39 @@ jobs:
         env:
           CI: "true"
 
+  stellar:
+    name: Stellar backend (fixtures, offline)
+    runs-on: ubuntu-latest
+    env:
+      STELLAR_CLI_VERSION: 27.1.0
+      # SHA-256 of stellar-cli-27.1.0-x86_64-unknown-linux-gnu.tar.gz from the
+      # GitHub release. Update both values together.
+      STELLAR_CLI_SHA256: 9915fe63753d7154c26bb9e6410cf1d1ff9727a9b378e663c2790ab7a266af94
+    defaults:
+      run:
+        working-directory: stellar
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.13
+          cache: npm
+          cache-dependency-path: stellar/package-lock.json
+      - name: Install Stellar CLI
+        run: |
+          archive="stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/$archive"
+          echo "${STELLAR_CLI_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/stellar-cli"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/stellar-cli"
+          echo "$RUNNER_TEMP/stellar-cli" >> "$GITHUB_PATH"
+      - run: stellar --version
+      - run: npm ci
+      # No network, wallet, or Trustless Work API key needed: tests use
+      # in-process stubs and the CLI only for local XDR encoding and hashing.
+      - run: npm test
+
 # The Anchor program suite (33 tests) needs the Solana and Anchor toolchains and
 # a local validator, so it is not run here. Its recorded output is in
 # docs/test-evidence/anchor-test.log, and docs/VERIFICATION.md has the commands
