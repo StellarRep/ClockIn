@@ -8,6 +8,8 @@ Thanks for taking the time to contribute. This guide covers everything you need 
 
 Browse the [open issues](https://github.com/StellarRep/ClockIn/issues) and look for ones labelled **good first issue** or **help wanted**. Leave a comment to claim it before you start, so two people don't work on the same thing.
 
+Any contributor can pick up a roadmap issue. Suggested roles describe useful experience, not an ownership restriction. If a deployment needs access to shared infrastructure, contribute and test the deployment setup first, then arrange access for the shared instance.
+
 If you want to propose something new, open an issue first and get a rough agreement on scope before writing code.
 
 ---
@@ -32,7 +34,7 @@ Branch off `main` and keep the branch focused on one issue.
 | Dart | **3.12** (bundled with Flutter 3.44.8) | |
 | Node.js | **20** (Firestore rules tests) or **22.13+** (Stellar backend) | |
 | Java | **21** (Firestore emulator) | |
-| Stellar CLI | latest | Required for the Stellar fixture suite; install from [developers.stellar.org](https://developers.stellar.org/docs/tools/developer-tools/cli/stellar-cli) |
+| Stellar CLI | **27.1.0** | Required for the Stellar fixture suite; install from [developers.stellar.org](https://developers.stellar.org/docs/tools/developer-tools/cli/stellar-cli) |
 
 The CI workflow (`.github/workflows/tests.yml`) is the authoritative source for these versions.
 
@@ -95,7 +97,7 @@ If your change touches the Stellar escrow flow or the HTTPS mobile server, you w
    - The verification steps you ran (paste the relevant parts of the test output, or note which of the three suites above you ran and that they passed).
 4. Keep the diff focused. If you spotted something unrelated worth fixing, open a separate issue or PR for it.
 
-The CI pipeline runs the Flutter and Firestore suites automatically on every PR. All checks must pass before merge.
+The CI pipeline runs all three suites (Flutter, Firestore rules, Stellar fixtures) automatically on every PR. All checks must pass before merge.
 
 ---
 
