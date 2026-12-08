@@ -97,7 +97,13 @@ If your change touches the Stellar escrow flow or the HTTPS mobile server, you w
    - The verification steps you ran (paste the relevant parts of the test output, or note which of the three suites above you ran and that they passed).
 4. Keep the diff focused. If you spotted something unrelated worth fixing, open a separate issue or PR for it.
 
-The CI pipeline runs all three suites (Flutter, Firestore rules, Stellar fixtures) automatically on every PR. All checks must pass before merge.
+The CI pipeline runs all three suites (Flutter, Firestore rules, Stellar fixtures) automatically on every PR. Contributor PRs require passing checks, an up-to-date branch, approval from code owner `@adewuyito`, and resolved review conversations. New reviewable commits dismiss earlier approvals.
+
+Changes to `main` must go through a PR. Direct pushes, force pushes, and deletion of `main` are blocked. The `@StellarRep/clockin-maintainers` team has a PR-only override for review and CI requirements. This team initially contains only `@adewuyito`. The override allows the maintainer to merge their own PR or accept a failing check. Record the reason and any follow-up work in the PR before using it.
+
+The override does not bypass the separate PR, conversation-resolution, force-push, or deletion requirements. Repository admins can still edit the rulesets themselves. Admin access alone does not grant the configured merge override.
+
+The configuration is tracked in [`.github/rulesets/`](.github/rulesets) and was introduced through [issue #41](https://github.com/StellarRep/ClockIn/issues/41). GitHub enforces the live repository rulesets; editing these JSON files alone does not change enforcement. When updating the rules, apply the matching configuration in GitHub and verify the live settings. The team ID and GitHub Actions integration ID are specific to this repository's configuration.
 
 ---
 
