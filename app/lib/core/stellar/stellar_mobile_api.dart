@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'stellar_job.dart';
+import 'stellar_job_agreement.dart';
 import 'stellar_signing_request.dart';
 import 'stellar_wallet.dart';
 
@@ -130,10 +131,38 @@ class StellarMobileApi {
     );
   }
 
-  Future<StellarJobSnapshot> job(String wallet, String reference) async =>
-      StellarJobSnapshot.fromJson(
-        await _authenticated(wallet, 'GET', '/job', query: {'ref': reference}),
-      );
+  Future<StellarJobSnapshot> createJob({
+    required String wallet,
+    required String id,
+    required String worker,
+    required BigInt amountUnits,
+    required StellarJobAgreement agreement,
+  }) async {
+    final data = await _authenticated(
+      wallet,
+      'POST',
+      '/job',
+      body: {
+        'id': id,
+        'worker': worker,
+        'amount': amountUnits.toString(),
+        'agreement': agreement.toJson(),
+      },
+    );
+    _checkWallet(wallet);
+    return StellarJobSnapshot.fromJson(data);
+  }
+
+  Future<StellarJobSnapshot> job(String wallet, String reference) async {
+    final data = await _authenticated(
+      wallet,
+      'GET',
+      '/job',
+      query: {'ref': reference},
+    );
+    _checkWallet(wallet);
+    return StellarJobSnapshot.fromJson(data);
+  }
 
   Future<StellarActionResult> status(String wallet, String hash) async =>
       _actionResult(

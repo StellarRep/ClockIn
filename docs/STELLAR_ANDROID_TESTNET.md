@@ -55,11 +55,41 @@ flutter run \
   --dart-define=CLOCKIN_STELLAR_API_URL=https://YOUR_TESTNET_API_HOST:8443
 ```
 
-1. On the client’s phone, open **Contracts → New Contract → Pay with Stellar USDC**. Connect Varial on Testnet, enter the worker address and proposed amount, and check both wallets.
+1. On the client’s phone, open **Contracts → New Contract → Pay with Stellar USDC**. Connect Varial on Testnet. Enter the worker address, proposed amount, job title, completion criteria, and optional due date in UTC. Check both wallets and save the shared agreement. Saving signs in to the API but does not sign a payment.
 2. Tap **Create escrow** and sign the ClockIn sign-in message and the Stellar transaction when prompted. Wait for **Ready to fund**. Tap **Fund escrow** and approve the next wallet request. Wait for **Funded**, then copy the escrow address and share it with the worker.
-3. On the worker’s phone, open **Contracts → Stellar jobs**, connect Varial with the worker wallet, and open the shared escrow address. Deliver the work through the agreed channel and tap **Mark work ready**. Confirm **Ready for review**.
+3. On the worker’s phone, open **Contracts → Stellar jobs**, connect Varial with the worker wallet, and open the shared escrow address. Confirm that the title, completion criteria, due date, job reference, and amount match the client's agreement. Deliver the work through the agreed channel and tap **Mark work ready**. Confirm **Ready for review**.
 4. On the client’s phone, tap **Check status** to load the confirmed delivery. Tap **Approve delivery**, then **Release payment** after approval confirms. Check the **Verified payout** section and open the Stellar explorer link to confirm the net USDC transfer and any fee.
 5. Repeat on a separate test job and decline a signature. Confirm ClockIn still shows the last confirmed stage. For recovery, close ClockIn with a pending transaction, reopen the saved job, reconnect the same wallet, and tap **Check status**. Confirm the transaction keeps the same hash and the payment occurs once.
+
+## Shared agreement data
+
+The mobile API accepts authenticated `POST /mobile/v1/job` requests with
+`id`, `worker`, integer base-unit `amount`, and an `agreement` object containing
+`version: 1`, `title`, `completionCriteria`, and nullable `dueDate`.
+The client is the wallet that signed in, never an address supplied in the body.
+Creating a draft stores the job and its agreement together without preparing a
+Stellar transaction. An exact retry with the same reference is idempotent.
+Changed terms for an existing reference return `409 job_changed`.
+
+Titles are required, single-line text of at most 120 UTF-16 code units.
+Completion criteria are required and allow at most 4000 UTF-16 code units.
+Both are trimmed. The optional due date is a valid `YYYY-MM-DD` calendar date,
+due at the end of that date in UTC. It does not trigger an automatic payment or
+refund. Version 1 is immutable. Worker acceptance and policy binding remain
+separate work under #25 and #28.
+
+Private terms live in the server's `job_agreements` SQLite table. The table is
+created automatically on startup without changing existing jobs or attempts.
+Both participants receive the same agreement through authenticated job and
+transaction responses. Other wallets receive `404 job_not_found` without terms.
+Terms are excluded from the transaction builder and the on-chain description.
+The API host can read its SQLite storage; the terms are not end-to-end encrypted.
+
+The Android app fetches terms for the connected participant and does not store
+them in its local job cache. Switching to an unrelated wallet or disconnecting
+hides the terms. Offline requests show an error and retry action. Existing jobs
+without written terms display an amount-only summary and retain their settlement
+flow. Deploy the updated mobile API before distributing the updated Android app.
 
 ## Record the device run
 

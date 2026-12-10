@@ -31,7 +31,8 @@ New work goes on the Stellar track unless the user says otherwise.
 - Issues #1–#9 are done. Android can connect a Testnet wallet, check USDC readiness, create/fund/mark-ready/approve/release, recover pending transactions after a restart, and show a verified receipt.
 - A live HTTPS API run with two disposable Testnet wallets succeeded (1.994 USDC to the worker, 0.006 protocol fee).
 - Issue #10, the two-phone Varial walkthrough, is still open.
-- The current escrow assigns the client as dispute resolver. Worker acceptance, shared agreement terms, and refund or dispute actions are still open work. Resolve the policy in #28 and implement it in #29 before treating this flow as protection against an uncooperative participant.
+- Shared version-1 agreements store the title, completion criteria, and optional UTC due date in server SQLite. Only the two authenticated participants can fetch the terms. Private terms stay out of transactions and the app's local cache. Legacy amount-only jobs remain usable.
+- The current escrow assigns the client as dispute resolver. Worker acceptance and refund or dispute actions are still open work. Resolve the policy in #28 and implement it in #29 before treating this flow as protection against an uncooperative participant.
 
 **Open work:**
 - #15–#18 are small and contributor-sized.

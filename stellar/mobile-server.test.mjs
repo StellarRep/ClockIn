@@ -10,6 +10,7 @@ import { verifySignedTransaction } from './mobile-chain.mjs';
 import { mobileHandler } from './mobile-server.mjs';
 import { mobileStore } from './mobile-store.mjs';
 import { walletAuth, walletMessageHash } from './wallet-auth.mjs';
+import { DatabaseSync } from 'node:sqlite';
 
 const audience = 'https://clockin.example';
 const client = Keypair.random();
@@ -56,9 +57,11 @@ async function fixture(t) {
   let checkedPayout = false;
   const confirmed = new Set();
   const prepared = new Map();
+  const preparedJobs = [];
   const chain = {
     async read() { return { stage, amountHeld: stage === 'created' ? 0n : 20_000_000n }; },
     async prepare(action, job, signer) {
+      preparedJobs.push({ ...job });
       const tx = new TransactionBuilder(new Account(signer, String(++seq)), { networkPassphrase: Networks.TESTNET, fee: '100' })
         .addOperation(Operation.manageData({ name: 'clockin', value: action }))
         .setTimebounds(0, time + 60)
@@ -123,6 +126,7 @@ async function fixture(t) {
     advanceTime: (seconds) => { time += seconds; },
     loseSubmitResponse: () => { failSubmit = true; },
     submissions: () => submits,
+    preparedJobs,
     restart() {
       store.close();
       store = mobileStore(database);
@@ -179,6 +183,89 @@ test('both wallet roles can finish a job and payout stays unverified until verif
   assert.equal(payout.data.job.stage, 'paid');
   assert.equal(payout.data.job.payoutUnits, '19940000');
   assert.equal((await api.call('/prepare', { token, body: { id, action: 'release' } })).data.code, 'wrong_stage');
+});
+
+test('private agreement is identical for both participants and survives a restart', async (t) => {
+  const api = await fixture(t);
+  let token = await api.login(client);
+  let workerToken = await api.login(worker);
+  const strangerToken = await api.login(stranger);
+  const id = 'clockin-' + randomUUID();
+  const agreement = { version: 1, title: 'Design a private logo', completionCriteria: 'Deliver SVG and PNG files.\nInclude two revisions.', dueDate: '2027-02-28' };
+  const job = { id, worker: worker.publicKey(), amount: '20000000', agreement };
+  assert.equal((await api.call('/job', { body: job })).code, 401);
+  const created = await api.call('/job', { token, body: job });
+  assert.equal(created.code, 200);
+  assert.deepEqual(created.data.agreement, agreement);
+  assert.deepEqual((await api.call('/job', { token, body: job })).data, created.data);
+  for (const field of ['title', 'completionCriteria', 'dueDate', 'version']) {
+    const changed = { ...agreement, [field]: { title: 'Other work', completionCriteria: 'Different delivery', dueDate: null, version: 2 }[field] };
+    assert.equal((await api.call('/job', { token, body: { ...job, agreement: changed } })).code, field === 'version' ? 400 : 409);
+  }
+  assert.equal((await api.call('/job', { token: workerToken, body: job })).code, 403);
+  const hidden = await api.call('/job', { token: strangerToken, body: job });
+  assert.equal(hidden.code, 404);
+  assert.ok(!JSON.stringify(hidden.data).includes(agreement.title));
+  const confirmed = await runAction(api, id, 'create', token, client, { worker: job.worker, amount: job.amount });
+  assert.deepEqual(confirmed.job.agreement, agreement);
+  assert.ok(!JSON.stringify(api.preparedJobs).includes(agreement.title));
+  assert.ok(!JSON.stringify(api.preparedJobs).includes(agreement.completionCriteria));
+  for (const reference of [id, escrow]) {
+    const left = await api.call('/job?ref=' + reference, { token });
+    const right = await api.call('/job?ref=' + reference, { token: workerToken });
+    assert.deepEqual(right.data, left.data);
+    assert.equal((await api.call('/job?ref=' + reference, { token: strangerToken })).code, 404);
+    assert.equal((await api.call('/job?ref=' + reference)).code, 401);
+  }
+  assert.equal((await api.call('/tx?hash=' + confirmed.hash, { token: strangerToken })).code, 404);
+  api.restart();
+  token = await api.login(client);
+  workerToken = await api.login(worker);
+  const recovered = await api.call('/job?ref=' + escrow, { token: workerToken });
+  assert.deepEqual(recovered.data.agreement, agreement);
+  assert.equal(recovered.data.amount, job.amount);
+  assert.deepEqual((await api.call('/job?ref=' + escrow, { token })).data, recovered.data);
+});
+
+test('agreement validation rejects invalid text and dates without creating a job', async (t) => {
+  const api = await fixture(t);
+  const token = await api.login(client);
+  const id = 'clockin-' + randomUUID();
+  const base = { version: 1, title: 'Title', completionCriteria: 'Deliver the work', dueDate: null };
+  for (const agreement of [null, { ...base, version: 2 }, { ...base, title: ' ' },
+    { ...base, title: 'x'.repeat(121) }, { ...base, title: 'two\nlines' },
+    { ...base, completionCriteria: '' }, { ...base, completionCriteria: 'x'.repeat(4001) },
+    { ...base, dueDate: '2027-02-29' }, { ...base, dueDate: '2028-02-30' },
+    { ...base, dueDate: '2028-02-29T23:59:00Z' }, { ...base, dueDate: 123 }]) {
+    const result = await api.call('/job', { token, body: { id, worker: worker.publicKey(), amount: '20000000', agreement } });
+    assert.equal(result.code, 400);
+    assert.equal(result.data.code, 'invalid_agreement');
+    assert.equal((await api.call('/job?ref=' + id, { token })).code, 404);
+  }
+  const result = await api.call('/job', { token, body: { id, worker: worker.publicKey(), amount: '20000000',
+    agreement: { ...base, title: ' Titre 日本語 ', completionCriteria: 'x'.repeat(4000), dueDate: '2028-02-29' } } });
+  assert.equal(result.code, 200);
+  assert.equal(result.data.agreement.title, 'Titre 日本語');
+  assert.equal(result.data.agreement.completionCriteria.length, 4000);
+});
+
+test('pre-agreement databases retain amount-only jobs across repeated upgrades', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'clockin-legacy-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'legacy.sqlite');
+  let store = mobileStore(file);
+  const job = { id: 'clockin-' + randomUUID(), client: client.publicKey(), worker: worker.publicKey(), amount: '12345678' };
+  store.createDraft(job);
+  store.close();
+  const old = new DatabaseSync(file);
+  old.exec('DROP TABLE job_agreements');
+  old.close();
+  for (let restart = 0; restart < 2; restart++) {
+    store = mobileStore(file);
+    assert.equal(store.getJob(job.id).amount, job.amount);
+    assert.equal(store.getAgreement(job.id), undefined);
+    store.close();
+  }
 });
 
 test('signature replay only resends the recorded envelope after loss of the first response', async (t) => {

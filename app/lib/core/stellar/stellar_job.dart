@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:stellar_flutter_sdk/stellar_flutter_sdk.dart' show StrKey;
 
+import 'stellar_job_agreement.dart';
+
 const stellarUsdcIssuer =
     'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 const stellarUsdcContract =
@@ -79,6 +81,9 @@ class StellarJobSnapshot {
       payoutUnits = json['payoutUnits'] == null
           ? null
           : _units(json, 'payoutUnits'),
+      agreement = json['agreement'] == null
+          ? null
+          : StellarJobAgreement.fromJson(json['agreement']),
       pending = StellarPendingReference.fromOptional(json['pending']) {
     if (json['network'] != stellarTestnet ||
         json['asset'] != stellarUsdc ||
@@ -112,6 +117,7 @@ class StellarJobSnapshot {
   final Map<StellarJobAction, String> transactionHashes;
   final BigInt? payoutUnits;
   final StellarPendingReference? pending;
+  final StellarJobAgreement? agreement;
 
   static String _text(Map<String, dynamic> json, String field) =>
       _optionalText(json, field) ??

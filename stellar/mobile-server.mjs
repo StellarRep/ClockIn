@@ -6,6 +6,7 @@ import { stellarMobileChain } from './mobile-chain.mjs';
 import { actions, mobileStore } from './mobile-store.mjs';
 import { isHash, usdcIssuer } from './testnet.mjs';
 import { MobileApiError, walletAuth } from './wallet-auth.mjs';
+import { validateAgreement } from './mobile-agreement.mjs';
 
 const idPattern = /^clockin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const path = '/mobile/v1';
@@ -51,6 +52,13 @@ function validContract(value) {
   return typeof value === 'string' && StrKey.isValidContract(value);
 }
 
+function validatePaymentTerms(worker, amount, client) {
+  if (typeof worker !== 'string' || !StrKey.isValidEd25519PublicKey(worker) || worker === client ||
+      typeof amount !== 'string' || !/^[1-9][0-9]{0,15}$/.test(amount) || BigInt(amount) > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new MobileApiError(400, 'invalid_job', 'Use a separate worker wallet and enter a valid USDC amount.');
+  }
+}
+
 export function mobileHandler({ audience, store, chain, now = defaultNow }) {
   const auth = walletAuth({ audience, now });
   const preparing = new Set();
@@ -59,6 +67,7 @@ export function mobileHandler({ audience, store, chain, now = defaultNow }) {
     const active = store.pending(job.id);
     return {
       ...job, network: 'testnet', asset: 'USDC', issuer: usdcIssuer,
+      agreement: store.getAgreement(job.id) ?? null,
       pending: active ? { hash: active.hash, action: active.action, signer: active.signer, expiresAt: active.expiresAt } : null,
     };
   }
@@ -127,6 +136,30 @@ export function mobileHandler({ audience, store, chain, now = defaultNow }) {
     };
   }
 
+  function createJob(data, wallet) {
+    const { id, worker, amount } = data;
+    if (typeof id !== 'string' || !idPattern.test(id)) {
+      throw new MobileApiError(400, 'invalid_job', 'Provide a ClockIn job reference.');
+    }
+    const existing = store.getJob(id);
+    if (existing) {
+      participant(existing, wallet);
+      if (existing.client !== wallet) {
+        throw new MobileApiError(403, 'wrong_role', 'Only the client can create the agreement.');
+      }
+    }
+    validatePaymentTerms(worker, amount, wallet);
+    const agreement = validateAgreement(data.agreement);
+    const job = store.createDraft({ id, client: wallet, worker, amount, agreement });
+    const saved = store.getAgreement(id);
+    if (job.client !== wallet || job.worker !== worker || job.amount !== amount || !saved ||
+        saved.version !== agreement.version || saved.title !== agreement.title ||
+        saved.completionCriteria !== agreement.completionCriteria || saved.dueDate !== agreement.dueDate) {
+      throw new MobileApiError(409, 'job_changed', 'This job reference already has different agreement terms.');
+    }
+    return view(job);
+  }
+
   async function prepare(data, wallet) {
     const { action, id } = data;
     if (typeof id !== 'string' || !idPattern.test(id) || !Object.hasOwn(actions, action)) {
@@ -139,10 +172,7 @@ export function mobileHandler({ audience, store, chain, now = defaultNow }) {
     let job = store.getJob(id);
     if (action === 'create') {
       const { worker, amount } = data;
-      if (typeof worker !== 'string' || !StrKey.isValidEd25519PublicKey(worker) || worker === wallet ||
-          typeof amount !== 'string' || !/^[1-9][0-9]{0,15}$/.test(amount) || BigInt(amount) > BigInt(Number.MAX_SAFE_INTEGER)) {
-        throw new MobileApiError(400, 'invalid_job', 'Use a separate worker wallet and enter a valid USDC amount.');
-      }
+      validatePaymentTerms(worker, amount, wallet);
       job = store.createDraft({ id, client: wallet, worker, amount });
       if (job.worker !== worker || job.amount !== amount) {
         throw new MobileApiError(409, 'job_changed', 'This job reference already has different payment terms.');
@@ -224,6 +254,8 @@ export function mobileHandler({ audience, store, chain, now = defaultNow }) {
       }
       const wallet = auth.walletFor(request.headers.authorization);
       switch (`${method} ${url.pathname}`) {
+        case `POST ${path}/job`:
+          return json(response, 200, createJob(await body(request), wallet));
         case `POST ${path}/prepare`:
           return json(response, 200, await prepare(await body(request), wallet));
         case `POST ${path}/submit`:
