@@ -4,6 +4,7 @@ import '../database/app_database.dart';
 import '../database/stellar_job_repository.dart';
 import '../providers/app_providers.dart';
 import 'stellar_job.dart';
+import 'stellar_job_agreement.dart';
 import 'stellar_mobile_api.dart';
 import 'stellar_signing_request.dart';
 import 'stellar_usdc_readiness.dart';
@@ -18,6 +19,35 @@ final stellarJobsProvider = StreamProvider<List<StellarJobRecord>>(
 final stellarJobProvider = StreamProvider.family<StellarJobRecord?, String>(
   (ref, id) => ref.watch(stellarJobRepositoryProvider).watch(id),
 );
+final stellarAgreementProvider = FutureProvider.autoDispose
+    .family<StellarJobAgreement?, ({String id, String wallet})>((
+      ref,
+      request,
+    ) async {
+      final repository = ref.watch(stellarJobRepositoryProvider);
+      final api = ref.watch(stellarMobileApiProvider);
+      final local = await repository.get(request.id);
+      late StellarJobSnapshot job;
+      try {
+        job = await api.job(request.wallet, request.id);
+      } on StellarApiException catch (error) {
+        if (error.code == 'job_not_found' &&
+            local?.stage == StellarJobStage.draft) {
+          return null;
+        }
+        rethrow;
+      }
+      if (job.id != request.id ||
+          local == null ||
+          job.client != local.client ||
+          job.worker != local.worker ||
+          job.amountUnits != local.amountUnits) {
+        throw const FormatException(
+          'The shared agreement does not match this job.',
+        );
+      }
+      return job.agreement;
+    });
 final stellarJobFlowProvider = Provider<StellarJobFlow>((ref) {
   final wallet = ref.watch(stellarWalletProvider);
   return StellarJobFlow(
@@ -50,6 +80,39 @@ class StellarJobFlow {
   final String? Function() _activeWallet;
   final Future<String> Function(String, String) _signXdr;
   final _busyJobs = <String>{};
+
+  Future<String> createAgreementJob({
+    required String id,
+    required String worker,
+    required BigInt amountUnits,
+    required StellarJobAgreement agreement,
+  }) async {
+    final wallet = _wallet();
+    final snapshot = await _api.createJob(
+      wallet: wallet,
+      id: id,
+      worker: worker,
+      amountUnits: amountUnits,
+      agreement: agreement,
+    );
+    if (_wallet() != wallet ||
+        snapshot.id != id ||
+        snapshot.client != wallet ||
+        snapshot.worker != worker ||
+        snapshot.amountUnits != amountUnits ||
+        snapshot.stage != StellarJobStage.draft ||
+        snapshot.agreement == null ||
+        snapshot.agreement!.title != agreement.title ||
+        snapshot.agreement!.completionCriteria !=
+            agreement.completionCriteria ||
+        snapshot.agreement!.dueDate != agreement.dueDate) {
+      throw const FormatException(
+        'The saved agreement does not match the proposed job.',
+      );
+    }
+    await _repository.saveSnapshot(snapshot);
+    return id;
+  }
 
   Future<String> openEscrow(String escrow) async {
     final reference = escrow.trim();

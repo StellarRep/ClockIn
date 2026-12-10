@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/database/app_database.dart';
 import '../../core/stellar/stellar_job.dart';
+import '../../core/stellar/stellar_job_agreement.dart';
 import '../../core/stellar/stellar_job_flow.dart';
 import '../../core/stellar/stellar_mobile_api.dart';
 import '../../core/stellar/stellar_signing_request.dart';
@@ -49,6 +50,10 @@ class _StellarJobCreateScreenState
     extends ConsumerState<StellarJobCreateScreen> {
   final _worker = TextEditingController();
   final _amount = TextEditingController();
+  final _title = TextEditingController();
+  final _criteria = TextEditingController();
+  final _dueDate = TextEditingController();
+  final _id = newStellarJobId();
   bool _busy = false;
   String? _error;
 
@@ -56,6 +61,9 @@ class _StellarJobCreateScreenState
   void dispose() {
     _worker.dispose();
     _amount.dispose();
+    _title.dispose();
+    _criteria.dispose();
+    _dueDate.dispose();
     super.dispose();
   }
 
@@ -72,6 +80,11 @@ class _StellarJobCreateScreenState
       final address = wallet.address!;
       final worker = _worker.text.trim();
       final amount = parseStellarUsdc(_amount.text);
+      final agreement = StellarJobAgreement.create(
+        title: _title.text,
+        completionCriteria: _criteria.text,
+        dueDate: _dueDate.text.trim().isEmpty ? null : _dueDate.text.trim(),
+      );
       if (worker == address) {
         throw const FormatException(
           'Enter a different Stellar wallet for the worker.',
@@ -92,8 +105,13 @@ class _StellarJobCreateScreenState
         );
       }
       final id = await ref
-          .read(stellarJobRepositoryProvider)
-          .createDraft(client: address, worker: worker, amountUnits: amount);
+          .read(stellarJobFlowProvider)
+          .createAgreementJob(
+            id: _id,
+            worker: worker,
+            amountUnits: amount,
+            agreement: agreement,
+          );
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(builder: (_) => StellarJobScreen(id: id)),
@@ -143,6 +161,45 @@ class _StellarJobCreateScreenState
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _title,
+              enabled: !_busy,
+              maxLength: 120,
+              decoration: const InputDecoration(
+                labelText: 'Job title',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _criteria,
+              enabled: !_busy,
+              minLines: 3,
+              maxLines: 7,
+              maxLength: 4000,
+              decoration: const InputDecoration(
+                labelText: 'Completion criteria',
+                helperText: 'Describe what the worker will deliver.',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _dueDate,
+              enabled: !_busy,
+              keyboardType: TextInputType.datetime,
+              decoration: const InputDecoration(
+                labelText: 'Due date in UTC (optional)',
+                hintText: 'YYYY-MM-DD',
+                helperText: 'Due by the end of this date in UTC.',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'These terms are shared privately with the worker and cannot be edited after saving.',
             ),
             const SizedBox(height: 16),
             FilledButton(
@@ -337,6 +394,11 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
           ),
         ),
         const SizedBox(height: 16),
+        const Text('Job reference'),
+        SelectableText(job.id),
+        const SizedBox(height: 12),
+        _StellarAgreementCard(job: job, wallet: wallet.address),
+        const SizedBox(height: 16),
         const Text('Client wallet'),
         SelectableText(job.client),
         const SizedBox(height: 12),
@@ -422,6 +484,79 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         ],
         _StellarJobFeedback(busy: _busy, error: _error),
       ],
+    );
+  }
+}
+
+class _StellarAgreementCard extends ConsumerWidget {
+  const _StellarAgreementCard({required this.job, required this.wallet});
+
+  final StellarJobRecord job;
+  final String? wallet;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final address = wallet;
+    if (address == null || (address != job.client && address != job.worker)) {
+      return const Text(
+        'Connect a participant wallet to view the private agreement.',
+      );
+    }
+    final request = (id: job.id, wallet: address);
+    final agreement = ref.watch(stellarAgreementProvider(request));
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: agreement.when(
+          loading: () => const Text('Loading shared agreement…'),
+          error: (_, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Could not load the private agreement. Reconnect and try again.',
+              ),
+              TextButton(
+                onPressed: () =>
+                    ref.invalidate(stellarAgreementProvider(request)),
+                child: const Text('Retry agreement'),
+              ),
+            ],
+          ),
+          data: (terms) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                terms == null
+                    ? 'Amount-only job'
+                    : 'Shared agreement · version ${terms.version}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              if (terms == null)
+                const Text(
+                  'No written terms were saved for this job. Confirm the work details with the other participant.',
+                )
+              else ...[
+                SelectableText(
+                  terms.title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                const Text('Completion criteria'),
+                SelectableText(terms.completionCriteria),
+                const SizedBox(height: 12),
+                Text(
+                  terms.dueDate == null
+                      ? 'No due date agreed'
+                      : 'Due ${terms.dueDate} · end of day UTC',
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text('Agreed amount: ${formatStellarUsdc(job.amountUnits)} USDC'),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -20,6 +20,10 @@ export function mobileStore(filename) {
       createHash TEXT, fundHash TEXT, deliverHash TEXT, approveHash TEXT, releaseHash TEXT,
       payoutUnits TEXT
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS job_agreements (
+      jobId TEXT PRIMARY KEY REFERENCES jobs(id), version INTEGER NOT NULL CHECK (version = 1),
+      title TEXT NOT NULL, completionCriteria TEXT NOT NULL, dueDate TEXT
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS attempts (
       hash TEXT PRIMARY KEY, jobId TEXT NOT NULL REFERENCES jobs(id),
       action TEXT NOT NULL, signer TEXT NOT NULL, unsignedXdr TEXT NOT NULL,
@@ -50,6 +54,8 @@ export function mobileStore(filename) {
   const pending = db.prepare("SELECT * FROM attempts WHERE jobId = ? AND state = 'pending'");
   const pendingForSigner = db.prepare("SELECT * FROM attempts WHERE signer = ? AND state = 'pending'");
   const create = db.prepare('INSERT OR IGNORE INTO jobs (id, client, worker, amount) VALUES (?, ?, ?, ?)');
+  const agreementByJob = db.prepare('SELECT version, title, completionCriteria, dueDate FROM job_agreements WHERE jobId = ?');
+  const createAgreement = db.prepare('INSERT INTO job_agreements (jobId, version, title, completionCriteria, dueDate) VALUES (?, ?, ?, ?, ?)');
   const reserve = db.prepare(`
     INSERT INTO attempts (hash, jobId, action, signer, unsignedXdr, fee, expiresAt, preparedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -59,13 +65,19 @@ export function mobileStore(filename) {
     close: () => db.close(),
     getJob: (id) => byId.get(id),
     getJobByEscrow: (escrow) => byEscrow.get(escrow),
+    getAgreement: (id) => agreementByJob.get(id),
     getAttempt: (hash) => byHash.get(hash),
     pending: (id) => pending.get(id),
     pendingForSigner: (wallet) => pendingForSigner.get(wallet),
 
-    createDraft({ id, client, worker, amount }) {
-      create.run(id, client, worker, amount);
-      return byId.get(id);
+    createDraft({ id, client, worker, amount, agreement }) {
+      return atomic(() => {
+        const result = create.run(id, client, worker, amount);
+        if (result.changes === 1 && agreement) {
+          createAgreement.run(id, agreement.version, agreement.title, agreement.completionCriteria, agreement.dueDate);
+        }
+        return byId.get(id);
+      });
     },
 
     reserveAttempt({ hash, jobId, action, signer, xdr, fee, expiresAt, preparedAt }) {
