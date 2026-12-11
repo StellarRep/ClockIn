@@ -38,6 +38,34 @@ Future<void> _openTransaction(BuildContext context, String hash) async {
   }
 }
 
+/// Shortens a Stellar address or reference to its first and last characters,
+/// so it stays recognizable on a narrow screen.
+String shortStellarReference(String value, {int edge = 6}) =>
+    value.length <= edge * 2 + 1
+    ? value
+    : '${value.substring(0, edge)}…${value.substring(value.length - edge)}';
+
+/// A short reference for a saved job: its confirmed escrow address, or the
+/// local job reference while it is still a draft.
+String stellarJobReference(StellarJobRecord job) => switch (job.escrowAddress) {
+  final escrow? => 'Escrow ${shortStellarReference(escrow)}',
+  // Local references share a `clockin-` prefix, so only the tail tells
+  // them apart.
+  null =>
+    'Draft …${job.id.substring(job.id.length > 12 ? job.id.length - 12 : 0)}',
+};
+
+/// The other participant, when [wallet] is the client or the worker.
+String? stellarJobCounterparty(StellarJobRecord job, String? wallet) {
+  if (wallet == job.client) {
+    return 'Worker ${shortStellarReference(job.worker)}';
+  }
+  if (wallet == job.worker) {
+    return 'Client ${shortStellarReference(job.client)}';
+  }
+  return null;
+}
+
 class StellarJobCreateScreen extends ConsumerStatefulWidget {
   const StellarJobCreateScreen({super.key});
 
@@ -302,14 +330,22 @@ class _StellarJobsScreenState extends ConsumerState<StellarJobsScreen> {
                       children: [
                         for (final job in records)
                           ListTile(
+                            key: ValueKey(job.id),
                             title: Text(
                               '${formatStellarUsdc(job.amountUnits)} USDC',
                             ),
                             subtitle: Text(
-                              job.pendingHash == null
-                                  ? job.stage.label
-                                  : 'Transaction pending',
+                              [
+                                job.pendingHash == null
+                                    ? job.stage.label
+                                    : 'Transaction pending',
+                                stellarJobReference(job),
+                                ?stellarJobCounterparty(job, wallet.address),
+                              ].join('\n'),
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
                             ),
+                            isThreeLine: true,
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => _showJob(job.id),
                           ),
