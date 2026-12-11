@@ -53,7 +53,7 @@ flutter analyze lib/ test/
 flutter test --reporter expanded
 ```
 
-`flutter analyze` is scoped to `lib/` and `test/` to avoid walking generated build output. `flutter test` runs 176 unit, widget, Drift SQLite, encryption, and chat tests. Both commands should exit cleanly.
+`flutter analyze` is scoped to `lib/` and `test/` to avoid walking generated build output. `flutter test` runs the unit, widget, Drift SQLite, encryption, chat, and Stellar job tests. Both commands should exit cleanly.
 
 ### Firestore security rules — emulator suite
 
@@ -78,6 +78,8 @@ npm test
 ```
 
 `npm test` runs `node --test`, which discovers every `*.test.mjs` file in the `stellar/` directory. The fixture tests cover the escrow state machine and the mobile-server routes. They use in-process stubs and do not connect to Stellar Testnet.
+
+CI runs this suite on every PR alongside the Flutter and Firestore rules suites. The backend CI job was tracked in [issue #18](https://github.com/StellarRep/ClockIn/issues/18). Raise follow-up backend CI work there or in a new issue that links it.
 
 ---
 
