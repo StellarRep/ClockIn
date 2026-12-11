@@ -26,9 +26,12 @@ String _guidance(StellarUsdcReadiness readiness) => [
   ...readiness.worker.issues.map((issue) => 'Worker wallet. ${issue.guidance}'),
 ].join('\n');
 
+Uri _transactionUrl(String hash) =>
+    Uri.https('stellar.expert', '/explorer/testnet/tx/$hash');
+
 Future<void> _openTransaction(BuildContext context, String hash) async {
   final opened = await launchUrl(
-    Uri.https('stellar.expert', '/explorer/testnet/tx/$hash'),
+    _transactionUrl(hash),
     mode: LaunchMode.externalApplication,
   );
   if (!opened && context.mounted) {
@@ -36,6 +39,45 @@ Future<void> _openTransaction(BuildContext context, String hash) async {
       const SnackBar(content: Text('Could not open the Stellar explorer.')),
     );
   }
+}
+
+/// The text shared from a verified payout. It holds public, on-chain payment
+/// details only, never the private agreement terms.
+String stellarReceiptShareText(StellarJobRecord job) {
+  final received = job.payoutUnits!;
+  return [
+    'ClockIn verified USDC payout',
+    'Network: Stellar Testnet',
+    'Worker received: ${formatStellarUsdc(received)} USDC',
+    'Protocol fee: ${formatStellarUsdc(job.amountUnits - received)} USDC',
+    'Escrow: ${job.escrowAddress ?? job.id}',
+    'Release transaction: ${_transactionUrl(job.releaseHash!)}',
+  ].join('\n');
+}
+
+const _deviceChannel = MethodChannel('com.clockin.clockin/device');
+
+Future<void> _shareReceipt(BuildContext context, String text) async {
+  var shared = false;
+  try {
+    shared =
+        await _deviceChannel.invokeMethod<bool>('shareText', {
+          'subject': 'ClockIn Stellar payout receipt',
+          'text': text,
+        }) ??
+        false;
+  } on PlatformException {
+    shared = false;
+  } on MissingPluginException {
+    shared = false;
+  }
+  if (shared) return;
+  // No share sheet on this platform: copy the receipt instead.
+  await Clipboard.setData(ClipboardData(text: text));
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(content: Text('Receipt copied. Paste it to share.')),
+  );
 }
 
 class StellarJobCreateScreen extends ConsumerStatefulWidget {
@@ -585,6 +627,12 @@ class _StellarPayoutReceipt extends StatelessWidget {
             TextButton(
               onPressed: () => _openTransaction(context, job.releaseHash!),
               child: const Text('View Stellar transaction'),
+            ),
+            TextButton.icon(
+              onPressed: () =>
+                  _shareReceipt(context, stellarReceiptShareText(job)),
+              icon: const Icon(Icons.share_rounded),
+              label: const Text('Share receipt'),
             ),
           ],
         ),
