@@ -1,5 +1,7 @@
 package com.clockin.clockin
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -52,6 +54,26 @@ class MainActivity : FlutterActivity() {
                         "isSeeker" to isSeeker
                     )
                     result.success(info)
+                }
+                "shareText" -> {
+                    val text = call.argument<String>("text")
+                    if (text.isNullOrEmpty()) {
+                        result.error("invalid_text", "Nothing to share.", null)
+                    } else {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                            call.argument<String>("subject")?.let {
+                                putExtra(Intent.EXTRA_SUBJECT, it)
+                            }
+                        }
+                        try {
+                            startActivity(Intent.createChooser(send, null))
+                            result.success(true)
+                        } catch (e: ActivityNotFoundException) {
+                            result.success(false)
+                        }
+                    }
                 }
                 else -> result.notImplemented()
             }
