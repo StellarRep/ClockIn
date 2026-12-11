@@ -10,6 +10,24 @@ ClockIn is an open-source Android app for freelancers and clients to agree on wo
 
 The client selects **Pay with Stellar USDC** in New Contract, checks both wallets, and signs escrow creation and funding in Varial. The worker opens the shared escrow in ClockIn and marks delivery ready. The client approves and releases it. The job displays a payout receipt after the Stellar payment is verified. [Android Testnet setup and device walkthrough](docs/STELLAR_ANDROID_TESTNET.md)
 
+### Start here: current Stellar work
+
+New work goes on the Stellar Testnet track. Use these as the entry points. The older [`docs/ROADMAP.md`](docs/ROADMAP.md) covers the finished Solana hackathon, and [`docs/STELLAR_WAVE_PLAN.md`](docs/STELLAR_WAVE_PLAN.md) records the original Stellar design and verification history.
+
+- **Roadmap:** GitHub issues [#20–#39](https://github.com/StellarRep/ClockIn/issues?q=is%3Aissue+clockin-roadmap-2026-12) in four phases. **Stellar Testnet beta** covers #20–#22. **Work agreements and recovery** covers #23–#30 and #38. The **limited Stellar Mainnet pilot** covers #31–#35. **Post-pilot decisions** covers #36, #37 and #39. Smaller contributor issues are #15–#17.
+- **Android Testnet walkthrough:** [`docs/STELLAR_ANDROID_TESTNET.md`](docs/STELLAR_ANDROID_TESTNET.md) covers running the mobile API, building the app, and the two-wallet run.
+- **Contributor guide:** [`CONTRIBUTING.md`](CONTRIBUTING.md) covers claiming an issue, tool versions, the three offline check suites, and PR conventions.
+
+**What has been verified, and how**
+
+| Result | Evidence | Status |
+|---|---|---|
+| Full escrow lifecycle (create, fund, mark ready, approve, release); the worker received 1.994 USDC and a separate 0.006 USDC protocol fee was paid | **Live HTTPS backend.** Two disposable Testnet wallets ran it through ClockIn's authenticated mobile API, and the release verifier checked the payout on-chain. No phone was involved. See [Live HTTPS API smoke test](docs/STELLAR_ANDROID_TESTNET.md#live-https-api-smoke-test). | Done |
+| The same flow on Android with two Varial wallets, including decline and restart checks | **Device evidence.** Tracked in [issue #10](https://github.com/StellarRep/ClockIn/issues/10). | Not yet recorded |
+| Release verifier against a public Trustless Work release | Public Testnet transaction. See [What was verified](docs/STELLAR_WAVE_PLAN.md#what-was-verified). | Done |
+| Flutter, Firestore rules, and Stellar fixture suites | Offline fixtures, run in CI on every PR ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) | Passing on `main` |
+| Stellar Testnet Android beta build | Tracked in [issue #21](https://github.com/StellarRep/ClockIn/issues/21). The download link will be added here once published. | Not yet available |
+
 ---
 
 ## What works today, and what does not
@@ -205,7 +223,7 @@ ClockIn/
 ## Getting started with Solana Devnet
 
 ### Prerequisites
-- **Flutter SDK**: 3.29.x / Dart 3.7.x (via FVM)
+- **Flutter SDK**: 3.44.8 / Dart 3.12 (via FVM; CI pins this version, see [`CONTRIBUTING.md`](CONTRIBUTING.md))
 - **Solana CLI**: 3.1.x / `solana-cli`
 - **Anchor CLI**: 1.2.0
 - **Node.js**: v18+ (for Anchor tests and Firestore rules tests)
@@ -227,7 +245,7 @@ anchor test --skip-build --validator legacy
 cd app
 fvm flutter pub get
 
-# Run the automated test suite (176 passing tests)
+# Run the automated test suite
 fvm flutter test
 
 # Verify static analysis (0 issues)
