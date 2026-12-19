@@ -184,6 +184,12 @@ test('both wallet roles can finish a job and payout stays unverified until verif
   assert.equal(payout.data.job.stage, 'paid');
   assert.equal(payout.data.job.payoutUnits, '19940000');
   assert.equal((await api.call('/prepare', { token, body: { id, action: 'release' } })).data.code, 'wrong_stage');
+  api.restart();
+  const restored = await api.call('/jobs', { token: await api.login(worker) });
+  assert.deepEqual(restored.data, { jobs: [payout.data.job], next: null });
+  const unrelated = await api.call('/jobs', { token: await api.login(stranger) });
+  assert.deepEqual(unrelated.data, { jobs: [], next: null });
+  assert.equal((await api.call('/jobs?after=invalid', { token: await api.login(client) })).code, 400);
 });
 
 test('private agreement is identical for both participants and survives a restart', async (t) => {
@@ -225,6 +231,7 @@ test('private agreement is identical for both participants and survives a restar
   workerToken = await api.login(worker);
   const recovered = await api.call('/job?ref=' + escrow, { token: workerToken });
   assert.deepEqual(recovered.data.agreement, waiting);
+  assert.deepEqual((await api.call('/job?ref=' + escrow, { token })).data, recovered.data);
   const fund = { id, action: 'fund' };
   assert.equal((await api.call('/prepare', { token, body: fund })).data.code, 'acceptance_required');
   const accept = { id, version: 1 };
@@ -239,7 +246,6 @@ test('private agreement is identical for both participants and survives a restar
   assert.deepEqual((await api.call('/agreement/accept', { token: workerToken, body: accept })).data, accepted.data);
   assert.equal((await api.call('/prepare', { token, body: fund })).code, 200);
   assert.equal(recovered.data.amount, job.amount);
-  assert.deepEqual((await api.call('/job?ref=' + escrow, { token })).data, recovered.data);
 });
 
 test('agreement validation rejects invalid text and dates without creating a job', async (t) => {

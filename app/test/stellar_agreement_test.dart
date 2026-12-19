@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:clockin/core/database/app_database.dart';
 import 'package:clockin/core/database/stellar_job_repository.dart';
@@ -14,6 +13,7 @@ import 'package:clockin/core/stellar/stellar_wallet.dart';
 import 'package:clockin/features/contracts/stellar_jobs_screen.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -45,6 +45,13 @@ Map<String, dynamic> _job({
   'issuer': stellarUsdcIssuer,
   'stage': stage,
   if (stage != 'draft') ...{'escrow': _escrow, 'createHash': '1' * 64},
+  if (stage == 'paid' || stage == 'released') ...{
+    'fundHash': '3' * 64,
+    'deliverHash': '4' * 64,
+    'approveHash': '5' * 64,
+    'releaseHash': '2' * 64,
+  },
+  if (stage == 'paid') 'payoutUnits': '19940000',
   if (terms != null) 'agreement': terms.toJson(),
 };
 
@@ -248,6 +255,53 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('only verified payout exposes a public Android receipt', (
+    tester,
+  ) async {
+    String? shared;
+    const channel = MethodChannel('com.clockin.clockin/device');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'shareText') shared = call.arguments as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _show(
+      tester,
+      _Wallet(_worker),
+      _Api(
+        (_) async =>
+            StellarJobSnapshot.fromJson(_job(terms: _terms, stage: 'paid')),
+      ),
+      stage: 'paid',
+    );
+    final button = find.text('Share verified receipt');
+    await tester.scrollUntilVisible(button, 250);
+    await tester.tap(button);
+    expect(shared, contains('Stellar Testnet'));
+    expect(shared, contains('1.994 USDC'));
+    expect(shared, contains('0.006 USDC'));
+    expect(shared, contains(_escrow));
+    expect(
+      shared,
+      contains('https://stellar.expert/explorer/testnet/tx/${'2' * 64}'),
+    );
+    expect(shared, isNot(contains(_terms.title)));
+    expect(shared, isNot(contains(_client)));
+  });
+
+  testWidgets('an unverified release has no receipt sharing action', (
+    tester,
+  ) async {
+    await _show(
+      tester,
+      _Wallet(_worker),
+      _Api((_) async => StellarJobSnapshot.fromJson(_job(stage: 'released'))),
+      stage: 'released',
+    );
+    expect(find.text('Share verified receipt'), findsNothing);
+  });
 
   testWidgets('legacy jobs have an explicit amount-only summary', (
     tester,

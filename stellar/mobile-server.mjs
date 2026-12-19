@@ -334,6 +334,15 @@ export function mobileHandler({ audience, store, chain, now = defaultNow, log = 
           return json(response, 200, await submit(await body(request), wallet));
         case `GET ${path}/tx`:
           return json(response, 200, await reconcile(getAttempt(url.searchParams.get('hash'), wallet)));
+        case `GET ${path}/jobs`: {
+          const after = url.searchParams.get('after') ?? '';
+          if (after && !idPattern.test(after)) {
+            throw new MobileApiError(400, 'invalid_cursor', 'Reload the list of Stellar jobs.');
+          }
+          const rows = store.listJobs(wallet, after);
+          const jobs = rows.slice(0, 25).map(view);
+          return json(response, 200, { jobs, next: rows.length > 25 ? jobs.at(-1).id : null });
+        }
         case `GET ${path}/job`: {
           const ref = url.searchParams.get('ref');
           const job = ref && (validContract(ref) ? store.getJobByEscrow(ref) : store.getJob(ref));

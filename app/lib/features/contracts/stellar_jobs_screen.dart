@@ -235,6 +235,39 @@ class StellarJobsScreen extends ConsumerStatefulWidget {
 class _StellarJobsScreenState extends ConsumerState<StellarJobsScreen> {
   late final _escrow = TextEditingController(text: widget.inviteReference);
   bool _busy = false;
+  String? _restoreWallet;
+  String? _restoreCursor;
+  String? _restoreMessage;
+
+  Future<void> _restore(StellarWallet wallet) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _restoreMessage = null;
+    });
+    try {
+      if (wallet.address == null) await wallet.connect();
+      final address = wallet.address;
+      if (address == null) return;
+      final after = _restoreWallet == address ? _restoreCursor : null;
+      final next = await ref
+          .read(stellarJobFlowProvider)
+          .restoreJobs(address, after: after);
+      if (!mounted) return;
+      setState(() {
+        _restoreWallet = address;
+        _restoreCursor = next;
+        _restoreMessage = next == null
+            ? 'Finished restoring jobs for this wallet.'
+            : 'Page restored. More jobs are available.';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   String? _error;
 
   @override
@@ -298,6 +331,18 @@ class _StellarJobsScreenState extends ConsumerState<StellarJobsScreen> {
                     : 'Open shared escrow',
               ),
             ),
+            if (widget.inviteReference == null) ...[
+              TextButton(
+                onPressed: _busy || wallet.busy ? null : () => _restore(wallet),
+                child: Text(
+                  _restoreWallet == wallet.address && _restoreCursor != null
+                      ? 'Restore more jobs'
+                      : 'Restore jobs for this wallet',
+                ),
+              ),
+              if (_restoreWallet == wallet.address && _restoreMessage != null)
+                Text(_restoreMessage!),
+            ],
             _StellarJobFeedback(busy: _busy, error: _error),
             const SizedBox(height: 16),
             jobs.when(
@@ -379,31 +424,45 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
 
   Future<bool> _confirmPayment(StellarJobRecord job, BigInt feeStroops) async {
     if (!mounted) return false;
-    final estimatedFee = job.amountUnits * BigInt.from(30) ~/ BigInt.from(10000);
+    final estimatedFee =
+        job.amountUnits * BigInt.from(30) ~/ BigInt.from(10000);
     final payout = job.amountUnits - estimatedFee;
     return await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Review Stellar Testnet funding'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Fund ${formatStellarUsdc(job.amountUnits)} USDC'),
-            Text('Estimated protocol fee ${formatStellarUsdc(estimatedFee)} USDC'),
-            const Text('Platform fee 0 USDC'),
-            Text('Expected worker payout ${formatStellarUsdc(payout)} USDC'),
-            Text('Network fee limit ${formatStellarUsdc(feeStroops)} XLM'),
-            const SizedBox(height: 8),
-            const Text('The verified payout receipt shows the confirmed amounts.'),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue to Varial')),
-        ],
-      ),
-    ) ?? false;
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Review Stellar Testnet funding'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Fund ${formatStellarUsdc(job.amountUnits)} USDC'),
+                Text(
+                  'Estimated protocol fee ${formatStellarUsdc(estimatedFee)} USDC',
+                ),
+                const Text('Platform fee 0 USDC'),
+                Text(
+                  'Expected worker payout ${formatStellarUsdc(payout)} USDC',
+                ),
+                Text('Network fee limit ${formatStellarUsdc(feeStroops)} XLM'),
+                const SizedBox(height: 8),
+                const Text(
+                  'The verified payout receipt shows the confirmed amounts.',
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Continue to Varial'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
   }
 
   Widget _details(StellarJobRecord job, StellarWallet wallet) {
@@ -416,9 +475,12 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         (action?.workerSigns == true ? job.worker : job.client);
     final busy = _busy || wallet.busy;
     final agreement = member
-        ? ref.watch(stellarAgreementProvider((id: job.id, wallet: wallet.address!)))
+        ? ref.watch(
+            stellarAgreementProvider((id: job.id, wallet: wallet.address!)),
+          )
         : null;
-    final canFund = agreement?.hasValue == true &&
+    final canFund =
+        agreement?.hasValue == true &&
         (agreement?.value?.acceptanceRequired != true ||
             agreement?.value?.acceptedAt != null);
 
@@ -441,10 +503,16 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         SelectableText(job.id),
         const SizedBox(height: 12),
         _StellarAgreementCard(
-          job: job, wallet: wallet.address, busy: busy,
+          job: job,
+          wallet: wallet.address,
+          busy: busy,
           onAccept: (address, version) => _run(() async {
-            await ref.read(stellarMobileApiProvider).acceptAgreement(address, job.id, version);
-            ref.invalidate(stellarAgreementProvider((id: job.id, wallet: address)));
+            await ref
+                .read(stellarMobileApiProvider)
+                .acceptAgreement(address, job.id, version);
+            ref.invalidate(
+              stellarAgreementProvider((id: job.id, wallet: address)),
+            );
           }),
         ),
         const SizedBox(height: 16),
@@ -455,7 +523,7 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         SelectableText(job.worker),
         if (member &&
             wallet.address == job.client &&
-            job.agreement != null &&
+            agreement?.value != null &&
             StellarMobileApi.configuredOrigin != null)
           OutlinedButton.icon(
             onPressed: () async {
@@ -463,7 +531,7 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
                 path: '/invite/${job.id}',
               );
               await Clipboard.setData(ClipboardData(text: link.toString()));
-              if (context.mounted) {
+              if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('Worker invitation copied.')),
                 );
@@ -529,14 +597,17 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
             ),
           )
         else ...[
-          if (job.pendingHash == null && action != null && signer &&
+          if (job.pendingHash == null &&
+              action != null &&
+              signer &&
               (action != StellarJobAction.fund || canFund))
             FilledButton(
               onPressed: busy
                   ? null
                   : () => _run(
-                      () =>
-                          ref.read(stellarJobFlowProvider).act(
+                      () => ref
+                          .read(stellarJobFlowProvider)
+                          .act(
                             job.id,
                             action,
                             confirmFee: action == StellarJobAction.fund
@@ -550,13 +621,17 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
             OutlinedButton(
               onPressed: busy
                   ? null
-                  : () => _run(
-                      () async {
-                        ref.invalidate(stellarAgreementProvider((id: job.id, wallet: wallet.address!)));
-                        await ref.read(stellarJobFlowProvider)
-                            .refresh(job.id, retrySigned: true);
-                      },
-                    ),
+                  : () => _run(() async {
+                      ref.invalidate(
+                        stellarAgreementProvider((
+                          id: job.id,
+                          wallet: wallet.address!,
+                        )),
+                      );
+                      await ref
+                          .read(stellarJobFlowProvider)
+                          .refresh(job.id, retrySigned: true);
+                    }),
               child: const Text('Check status'),
             ),
         ],
@@ -568,7 +643,10 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
 
 class _StellarAgreementCard extends ConsumerWidget {
   const _StellarAgreementCard({
-    required this.job, required this.wallet, required this.busy, required this.onAccept,
+    required this.job,
+    required this.wallet,
+    required this.busy,
+    required this.onAccept,
   });
 
   final StellarJobRecord job;
@@ -620,13 +698,20 @@ class _StellarAgreementCard extends ConsumerWidget {
                 )
               else ...[
                 if (terms.acceptanceRequired)
-                  Text(terms.acceptedAt == null
-                      ? 'Awaiting worker acceptance'
-                      : 'Accepted by the worker'),
-                if (terms.acceptanceRequired && terms.acceptedAt == null &&
-                    address == job.worker && (job.stage == StellarJobStage.draft || job.stage == StellarJobStage.created))
+                  Text(
+                    terms.acceptedAt == null
+                        ? 'Awaiting worker acceptance'
+                        : 'Accepted by the worker',
+                  ),
+                if (terms.acceptanceRequired &&
+                    terms.acceptedAt == null &&
+                    address == job.worker &&
+                    (job.stage == StellarJobStage.draft ||
+                        job.stage == StellarJobStage.created))
                   TextButton(
-                    onPressed: busy ? null : () => onAccept(address, terms.version),
+                    onPressed: busy
+                        ? null
+                        : () => onAccept(address, terms.version),
                     child: const Text('Accept agreement'),
                   ),
                 SelectableText(
@@ -694,7 +779,9 @@ class _StellarPayoutReceipt extends StatelessWidget {
                 } on PlatformException {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Could not share this receipt.')),
+                      const SnackBar(
+                        content: Text('Could not share this receipt.'),
+                      ),
                     );
                   }
                 }

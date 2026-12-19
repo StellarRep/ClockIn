@@ -56,8 +56,8 @@ flutter run \
 ```
 
 1. On the client’s phone, open **Contracts → New Contract → Pay with Stellar USDC**. Connect Varial on Testnet. Enter the worker address, proposed amount, job title, completion criteria, and optional due date in UTC. Check both wallets and save the shared agreement. Saving signs in to the API but does not sign a payment.
-2. Tap **Create escrow** and sign the ClockIn sign-in message and the Stellar transaction when prompted. Wait for **Ready to fund**. Tap **Fund escrow** and approve the next wallet request. Wait for **Funded**, then copy the escrow address and share it with the worker.
-3. On the worker’s phone, open **Contracts → Stellar jobs**, connect Varial with the worker wallet, and open the shared escrow address. Confirm that the title, completion criteria, due date, job reference, and amount match the client's agreement. Deliver the work through the agreed channel and tap **Mark work ready**. Confirm **Ready for review**.
+2. On the client's phone, tap **Copy worker invitation** and send the link to the worker. The worker opens it in ClockIn, connects the assigned Varial Testnet wallet, reviews the terms, and taps **Accept agreement**.
+3. On the client's phone, tap **Create escrow** and sign the Stellar transaction. Once the job is **Ready to fund**, tap **Check status** if the worker's acceptance has not loaded. Tap **Fund escrow**, review the proposed fees, and sign in Varial. Wait for **Funded**. On the worker's phone, tap **Check status**, deliver the work through the agreed channel, and tap **Mark work ready**.
 4. On the client’s phone, tap **Check status** to load the confirmed delivery. Tap **Approve delivery**, then **Release payment** after approval confirms. Check the **Verified payout** section and open the Stellar explorer link to confirm the net USDC transfer and any fee.
 5. Repeat on a separate test job and decline a signature. Confirm ClockIn still shows the last confirmed stage. For recovery, close ClockIn with a pending transaction, reopen the saved job, reconnect the same wallet, and tap **Check status**. Confirm the transaction keeps the same hash and the payment occurs once.
 
@@ -132,3 +132,13 @@ escrow contract outside ClockIn can deposit without this API check. If an
 unexpected deposit changes the on-chain balance, ClockIn blocks further
 funding and shows that the escrow changed. Keep the reference and contact the
 operator to reconcile the existing deposit before proceeding.
+
+### Restore jobs after reinstalling
+
+In **Stellar jobs**, connect the same Testnet wallet and paste the saved
+job reference or escrow address. If the reference is lost, use
+**Restore jobs for this wallet** and load additional pages if needed.
+Choose the saved job and tap **Check status** to reconcile the original
+hash and receipt. Recovery requires the shared API to retain the original
+job records. A restored job can check an existing transaction but does
+not carry any signed envelope that was saved only on the old device.

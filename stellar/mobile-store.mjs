@@ -53,6 +53,11 @@ export function mobileStore(filename) {
   }
 
   const byId = db.prepare('SELECT * FROM jobs WHERE id = ?');
+  const byParticipant = db.prepare(`
+    SELECT * FROM jobs
+    WHERE id > ? AND (client = ? OR worker = ?)
+    ORDER BY id LIMIT 26
+  `);
   const byEscrow = db.prepare('SELECT * FROM jobs WHERE escrow = ?');
   const byHash = db.prepare('SELECT * FROM attempts WHERE hash = ?');
   const pending = db.prepare("SELECT * FROM attempts WHERE jobId = ? AND state = 'pending'");
@@ -83,6 +88,7 @@ export function mobileStore(filename) {
       }
     },
     getJob: (id) => byId.get(id),
+    listJobs: (wallet, after) => byParticipant.all(after, wallet, wallet),
     getJobByEscrow: (escrow) => byEscrow.get(escrow),
     getAgreement(id) {
       const agreement = agreementByJob.get(id);

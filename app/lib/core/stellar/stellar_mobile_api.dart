@@ -37,11 +37,17 @@ class StellarApiException implements Exception {
 }
 
 class StellarPreparedAction {
-  const StellarPreparedAction(this.hash, this.xdr, this.feeStroops);
+  const StellarPreparedAction(
+    this.hash,
+    this.xdr,
+    this.feeStroops, {
+    this.expiresAt,
+  });
 
   final String hash;
   final String xdr;
   final BigInt feeStroops;
+  final int? expiresAt;
 }
 
 enum StellarTransactionStatus { pending, confirmed, failed, expired }
@@ -93,10 +99,12 @@ class StellarMobileApi {
   String? _signingInWallet;
 
   Future<void> acceptAgreement(String wallet, String id, int version) async {
-    await _authenticated(wallet, 'POST', '/agreement/accept', body: {
-      'id': id,
-      'version': version,
-    });
+    await _authenticated(
+      wallet,
+      'POST',
+      '/agreement/accept',
+      body: {'id': id, 'version': version},
+    );
   }
 
   Future<StellarPreparedAction> prepare({
@@ -131,7 +139,13 @@ class StellarMobileApi {
             xdr.length <= 262144 &&
             fee > 0 &&
             actionName == action.name) {
-      return StellarPreparedAction(hash, xdr, BigInt.from(fee));
+      final expiry = data['expiresAt'];
+      return StellarPreparedAction(
+        hash,
+        xdr,
+        BigInt.from(fee),
+        expiresAt: expiry is int && expiry > 0 ? expiry : null,
+      );
     }
     throw const FormatException(
       'The server returned an invalid Stellar transaction.',
@@ -158,6 +172,43 @@ class StellarMobileApi {
     );
     _checkWallet(wallet);
     return StellarJobSnapshot.fromJson(data);
+  }
+
+  Future<({List<StellarJobSnapshot> jobs, String? next})> listJobs(
+    String wallet, {
+    String? after,
+  }) async {
+    final data = await _authenticated(
+      wallet,
+      'GET',
+      '/jobs',
+      query: after == null ? null : {'after': after},
+    );
+    final jobs = data['jobs'];
+    final next = data['next'];
+    if (jobs is! List ||
+        jobs.length > 25 ||
+        (next != null &&
+            (next is! String || !isStellarJobId(next) || next == after))) {
+      throw const FormatException(
+        'The server returned an invalid list of jobs.',
+      );
+    }
+    return (
+      jobs: jobs.map((job) {
+        if (job is! Map<String, dynamic>) {
+          throw const FormatException('The server returned an invalid job.');
+        }
+        final snapshot = StellarJobSnapshot.fromJson(job);
+        if (snapshot.client != wallet && snapshot.worker != wallet) {
+          throw const FormatException(
+            'The server returned a job for another wallet.',
+          );
+        }
+        return snapshot;
+      }).toList(),
+      next: next as String?,
+    );
   }
 
   Future<StellarJobSnapshot> job(String wallet, String reference) async {

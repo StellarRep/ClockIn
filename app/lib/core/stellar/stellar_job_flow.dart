@@ -114,6 +114,24 @@ class StellarJobFlow {
     return id;
   }
 
+  Future<String?> restoreJobs(String wallet, {String? after}) async {
+    if (_wallet() != wallet) {
+      throw const StellarWalletException(
+        'Connect the wallet that owns these jobs.',
+      );
+    }
+    final page = await _api.listJobs(wallet, after: after);
+    if (_wallet() != wallet) {
+      throw const StellarWalletException(
+        'The active Stellar wallet changed. Try again.',
+      );
+    }
+    for (final job in page.jobs) {
+      await _repository.saveSnapshot(job);
+    }
+    return page.next;
+  }
+
   Future<String> openEscrow(String escrow) async {
     final reference = escrow.trim();
     final isJob = isStellarJobId(reference);
@@ -136,69 +154,81 @@ class StellarJobFlow {
     String id,
     StellarJobAction action, {
     Future<bool> Function(BigInt feeStroops)? confirmFee,
-  }) =>
-      _serialized(id, () async {
-        final job = await _job(id);
-        final address = _wallet(job);
-        if (job.pendingHash != null) {
-          await _recover(job, address, retry: true);
-          return;
-        }
-        if (job.stage != action.requiredStage ||
-            address != (action.workerSigns ? job.worker : job.client)) {
-          throw const StellarWalletException(
-            'Connect the wallet assigned to the next step on this job.',
-          );
-        }
-        final prepared = await _api.prepare(
-          wallet: address,
-          jobId: job.id,
-          action: action,
-          worker: job.worker,
-          amountUnits: job.amountUnits,
+  }) => _serialized(id, () async {
+    final job = await _job(id);
+    final address = _wallet(job);
+    if (job.pendingHash != null) {
+      await _recover(job, address, retry: true);
+      return;
+    }
+    if (job.stage != action.requiredStage ||
+        address != (action.workerSigns ? job.worker : job.client)) {
+      throw const StellarWalletException(
+        'Connect the wallet assigned to the next step on this job.',
+      );
+    }
+    final prepared = await _api.prepare(
+      wallet: address,
+      jobId: job.id,
+      action: action,
+      worker: job.worker,
+      amountUnits: job.amountUnits,
+    );
+    if (action == StellarJobAction.create || action == StellarJobAction.fund) {
+      final result = await _readiness.check(
+        clientAddress: job.client,
+        workerAddress: job.worker,
+        fundingUsdcUnits: job.amountUnits,
+        clientFeeStroops: prepared.feeStroops,
+      );
+      if (!result.passesPreflight) throw StellarReadinessBlocked(result);
+    }
+    if (confirmFee != null) {
+      final expiry = prepared.expiresAt;
+      if (expiry == null) {
+        throw const StellarApiException(
+          'quote_unavailable',
+          'The funding quote is unavailable. Check status before trying again.',
         );
-        if (action == StellarJobAction.create ||
-            action == StellarJobAction.fund) {
-          final result = await _readiness.check(
-            clientAddress: job.client,
-            workerAddress: job.worker,
-            fundingUsdcUnits: job.amountUnits,
-            clientFeeStroops: prepared.feeStroops,
-          );
-          if (!result.passesPreflight) throw StellarReadinessBlocked(result);
-        }
-        if (confirmFee != null && !await confirmFee(prepared.feeStroops)) return;
-        if (_wallet(job) != address) {
-          throw const StellarWalletException('The active Stellar wallet changed. Try again.');
-        }
-        if (DateTime.now().millisecondsSinceEpoch ~/ 1000 >= prepared.expiresAt && confirmFee != null) {
-          throw const StellarApiException('transaction_expired', 'This fee quote expired. Check status before signing again.');
-        }
-        final signed = await _signXdr(prepared.xdr, address);
-        final saved = await _repository.savePending(
-          id: id,
-          action: action,
-          hash: prepared.hash,
-          signedXdr: signed,
+      }
+      if (!await confirmFee(prepared.feeStroops)) return;
+      if (DateTime.now().millisecondsSinceEpoch ~/ 1000 >= expiry) {
+        throw const StellarApiException(
+          'transaction_expired',
+          'This fee quote expired. Check status before signing again.',
         );
-        if (!saved) {
-          throw const StellarApiException(
-            'transaction_pending',
-            'The job changed while signing. Check its current status.',
-          );
-        }
-        var outcome = await _api.submit(address, prepared.hash, signed);
-        await _apply(id, prepared.hash, outcome);
-        for (
-          var check = 0;
-          check < 3 && outcome.status == StellarTransactionStatus.pending;
-          check++
-        ) {
-          await Future<void>.delayed(const Duration(seconds: 2));
-          outcome = await _api.status(address, prepared.hash);
-          await _apply(id, prepared.hash, outcome);
-        }
-      });
+      }
+    }
+    if (_wallet(job) != address) {
+      throw const StellarWalletException(
+        'The active Stellar wallet changed. Try again.',
+      );
+    }
+    final signed = await _signXdr(prepared.xdr, address);
+    final saved = await _repository.savePending(
+      id: id,
+      action: action,
+      hash: prepared.hash,
+      signedXdr: signed,
+    );
+    if (!saved) {
+      throw const StellarApiException(
+        'transaction_pending',
+        'The job changed while signing. Check its current status.',
+      );
+    }
+    var outcome = await _api.submit(address, prepared.hash, signed);
+    await _apply(id, prepared.hash, outcome);
+    for (
+      var check = 0;
+      check < 3 && outcome.status == StellarTransactionStatus.pending;
+      check++
+    ) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      outcome = await _api.status(address, prepared.hash);
+      await _apply(id, prepared.hash, outcome);
+    }
+  });
 
   Future<void> refresh(
     String id, {

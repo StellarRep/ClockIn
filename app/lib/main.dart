@@ -24,7 +24,9 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       options: DefaultFirebaseOptions.currentPlatform,
     );
   } catch (_) {}
-  debugPrint('[FCM Background] Message: ${message.messageId}, Data: ${message.data}');
+  debugPrint(
+    '[FCM Background] Message: ${message.messageId}, Data: ${message.data}',
+  );
 }
 
 void main() async {
@@ -37,11 +39,7 @@ void main() async {
   } catch (e) {
     debugPrint('[Firebase] Initialization error: $e');
   }
-  runApp(
-    const ProviderScope(
-      child: ClockInApp(),
-    ),
-  );
+  runApp(const ProviderScope(child: ClockInApp()));
 }
 
 /// Root ClockIn Application.
@@ -75,7 +73,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   Future<void> _showStellarInvite(String? link) async {
     if (!mounted || link == null) return;
     final uri = Uri.tryParse(link);
-    final valid = uri != null &&
+    final valid =
+        uri != null &&
         uri.scheme == 'clockin-stellar' &&
         uri.authority == 'invite' &&
         !uri.hasQuery &&
@@ -84,15 +83,22 @@ class _AppShellState extends ConsumerState<AppShell> {
         isStellarJobId(uri.pathSegments.single);
     if (!valid || !StellarMobileApi.isAvailable) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(valid
-            ? 'Install the Stellar Testnet build to open this invitation.'
-            : 'Ask the client for a valid ClockIn job invitation.')),
+        SnackBar(
+          content: Text(
+            valid
+                ? 'Install the Stellar Testnet build to open this invitation.'
+                : 'Ask the client for a valid ClockIn job invitation.',
+          ),
+        ),
       );
       return;
     }
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => StellarJobsScreen(inviteReference: uri.pathSegments.single),
-    ));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            StellarJobsScreen(inviteReference: uri.pathSegments.single),
+      ),
+    );
   }
 
   Future<void> _listenForStellarInvites() async {
@@ -103,7 +109,9 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
     });
     try {
-      await _showStellarInvite(await _device.invokeMethod<String>('takeStellarInvite'));
+      await _showStellarInvite(
+        await _device.invokeMethod<String>('takeStellarInvite'),
+      );
     } on MissingPluginException {
       // Stellar invite delivery uses the Android activity.
     }
@@ -118,7 +126,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _listenForStellarInvites());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _listenForStellarInvites(),
+    );
     final wallet = ref.read(walletStateProvider);
     _currentIndex = wallet.isConnected ? 0 : 2;
     if (wallet.isConnected && wallet.address != null) {
@@ -128,7 +138,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
 
     ref.listenManual(walletStateProvider, (prev, next) {
-      if (next.isConnected && next.address != null && prev?.address != next.address) {
+      if (next.isConnected &&
+          next.address != null &&
+          prev?.address != next.address) {
         _initializeNotifications(next.address!);
       }
     });
@@ -151,14 +163,18 @@ class _AppShellState extends ConsumerState<AppShell> {
     // attestation. Deliberately never prompts: requesting an MWA signature here
     // would chain a second wallet handoff onto the connect flow. The one-time
     // attestation is a user-driven action in Settings instead.
-    await ref.read(encryptionKeyRegistryProvider).publishIfAttested(walletAddress);
+    await ref
+        .read(encryptionKeyRegistryProvider)
+        .publishIfAttested(walletAddress);
   }
 
   void _setupNotificationListener(String walletAddress) {
-    ref.read(firebaseSyncServiceProvider).listenToUserNotifications(
-      walletAddress,
-      (notification) => _handleNotification(walletAddress, notification),
-    );
+    ref
+        .read(firebaseSyncServiceProvider)
+        .listenToUserNotifications(
+          walletAddress,
+          (notification) => _handleNotification(walletAddress, notification),
+        );
   }
 
   /// Handles one inbound notification: suppresses it if it is about a contract
@@ -219,15 +235,9 @@ class _AppShellState extends ConsumerState<AppShell> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
             if (body.isNotEmpty)
-              Text(
-                body,
-                style: const TextStyle(fontSize: 12),
-              ),
+              Text(body, style: const TextStyle(fontSize: 12)),
           ],
         ),
         backgroundColor: AppColors.primaryContainer,
@@ -239,7 +249,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => ContractDetailScreen(contractId: contractId),
+                      builder: (_) =>
+                          ContractDetailScreen(contractId: contractId),
                     ),
                   );
                 },
@@ -280,10 +291,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     ];
 
     return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: screens,
-      ),
+      body: IndexedStack(index: _currentIndex, children: screens),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (index) {
@@ -296,7 +304,10 @@ class _AppShellState extends ConsumerState<AppShell> {
         destinations: [
           const NavigationDestination(
             icon: Icon(Icons.handshake_outlined),
-            selectedIcon: Icon(Icons.handshake_rounded, color: AppColors.primary),
+            selectedIcon: Icon(
+              Icons.handshake_rounded,
+              color: AppColors.primary,
+            ),
             label: 'Contracts',
           ),
           const NavigationDestination(
@@ -306,12 +317,18 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
           NavigationDestination(
             icon: const Icon(Icons.person_outline_rounded),
-            selectedIcon: const Icon(Icons.person_rounded, color: AppColors.primary),
+            selectedIcon: const Icon(
+              Icons.person_rounded,
+              color: AppColors.primary,
+            ),
             label: wallet.isConnected ? 'Profile' : 'Connect',
           ),
           const NavigationDestination(
             icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded, color: AppColors.primary),
+            selectedIcon: Icon(
+              Icons.settings_rounded,
+              color: AppColors.primary,
+            ),
             label: 'Settings',
           ),
         ],

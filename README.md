@@ -6,6 +6,39 @@ ClockIn is an open-source Android app for freelancers and clients to agree on wo
 
 [Solana Mobile hackathon demo](https://youtu.be/23zOQ4CJjik) · [Android hackathon APK](https://github.com/adewuyito/ClockIn/releases/latest) · [Solana verification](docs/VERIFICATION.md) · [Contributing](CONTRIBUTING.md)
 
+## Run the Stellar Full Orbit demo
+
+ClockIn helps freelancers and clients agree on work and settle it using a
+Stellar Testnet USDC escrow. On this branch the client can invite the worker
+to review the agreement, wait for acceptance, review the funding costs, and
+share the verified payout after settlement. Both wallets can restore their
+jobs from the API after reinstalling.
+
+1. Follow the [Testnet API setup](stellar/deploy/README.md) or use a shared
+   ClockIn Testnet HTTPS endpoint. Start the local server with
+   `npm --prefix stellar run start:mobile` after installing dependencies and
+   setting the server environment described in the guide.
+2. Install Varial on Android and configure two Stellar Testnet accounts.
+   Both need XLM and a USDC trustline. The client also needs test USDC.
+3. From `app/`, run the following with the Testnet origin and your
+   WalletConnect project ID. The Trustless Work key stays on the server.
+
+   ```sh
+   flutter pub get
+   flutter run --dart-define=CLOCKIN_STELLAR_API_URL=https://YOUR_TESTNET_HOST \
+     --dart-define=CLOCKIN_WALLETCONNECT_PROJECT_ID=YOUR_PROJECT_ID
+   ```
+
+4. Open **Contracts → New Contract → Pay with Stellar USDC**. Save the
+   agreement and share the worker invite. Open the invite with the assigned
+   wallet, accept the agreement, then follow the [two-wallet checklist](docs/STELLAR_ANDROID_TESTNET.md).
+
+The existing [Testnet transaction evidence](docs/STELLAR_ANDROID_TESTNET.md#live-https-api-smoke-test)
+predates Full Orbit. The [branch comparison](https://github.com/StellarRep/ClockIn/compare/0c9c563...stellar-full-orbit)
+shows the work added for the hackathon. Shared hosting and the full Android
+device run are tracked in [#20](https://github.com/StellarRep/ClockIn/issues/20)
+and [#10](https://github.com/StellarRep/ClockIn/issues/10).
+
 ## Stellar escrow in ClockIn
 
 The client selects **Pay with Stellar USDC** in New Contract, checks both wallets, and signs escrow creation and funding in Varial. The worker opens the shared escrow in ClockIn and marks delivery ready. The client approves and releases it. The job displays a payout receipt after the Stellar payment is verified. [Android Testnet setup and device walkthrough](docs/STELLAR_ANDROID_TESTNET.md)
