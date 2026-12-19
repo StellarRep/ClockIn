@@ -5,6 +5,31 @@ or switch between the client and worker accounts on one phone. Both accounts nee
 trustline for Circle’s Testnet USDC. The client also needs enough test USDC to
 fund the job. [Trustless Work Testnet token setup](https://docs.trustlesswork.com/trustless-work/introduction/stellar-and-soroban-the-backbone-of-trustless-work/testnet-tokens)
 
+## Full Orbit hosted API
+
+The shared Stellar Testnet API is available at [`https://18.175.135.251:8443`](https://18.175.135.251:8443/health/ready).
+It runs the Full Orbit code from commit `a987a05`. To use this host, skip local
+server setup and pass this exact origin as `CLOCKIN_STELLAR_API_URL` when building
+Android. The Lightsail public IP can change if the instance is stopped and
+started. The deployment checks certificate renewal twice a day.
+
+Two disposable Testnet wallets signed in through the hosted API, saved and
+accepted a shared agreement, restored the job by wallet, and confirmed every
+escrow action. The ledger verified that the worker received **1.994 USDC**
+from a **2 USDC** escrow with a **0.006 USDC** protocol fee.
+
+[Hosted Testnet escrow](https://stellar.expert/explorer/testnet/contract/CCYQPOMQWPZZCIFWSX5Q77ONHKMM3IV6WNODT5FE2OIAY3GYWSYQJO4B)
+
+| Action | Hosted Testnet transaction |
+| --- | --- |
+| Create | [`7d4e98cd`](https://stellar.expert/explorer/testnet/tx/7d4e98cdb1b5bf6b86fa469789fb506f271fc66845162165bd7891f9c620b4a5) |
+| Fund | [`9b938fc4`](https://stellar.expert/explorer/testnet/tx/9b938fc4e678700ca3a0bea63072d06e710567a29920c5ce28d0b8b9daa515e6) |
+| Deliver | [`1dcd5365`](https://stellar.expert/explorer/testnet/tx/1dcd536588f91fe4a955e08b27d87bebe5f405d16feea281d0542a4fcad021cf) |
+| Approve | [`cd9b5b2d`](https://stellar.expert/explorer/testnet/tx/cd9b5b2dab271ab787a090d940c3b7cbf989c3b4fc2e024516ff724e4493cc63) |
+| Release | [`b11ac88e`](https://stellar.expert/explorer/testnet/tx/b11ac88e5074114a90f86bce6b679f200f3bc76d6f095a5505d23bb30f865294) |
+
+The smoke test exercised the deployed API. The physical two-wallet Android run is tracked in [#10](https://github.com/StellarRep/ClockIn/issues/10).
+
 ## Configure the escrow API
 
 Run Node.js 22.13 or newer and install the Stellar CLI on the host. Use a

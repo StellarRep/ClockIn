@@ -15,7 +15,7 @@ share the verified payout after settlement. Both wallets can restore their
 jobs from the API after reinstalling.
 
 1. Follow the [Testnet API setup](stellar/deploy/README.md) or use a shared
-   ClockIn Testnet HTTPS endpoint. Start the local server with
+   [shared ClockIn Testnet HTTPS endpoint](https://18.175.135.251:8443/health/ready). Start the local server with
    `npm --prefix stellar run start:mobile` after installing dependencies and
    setting the server environment described in the guide.
 2. Install Varial on Android and configure two Stellar Testnet accounts.
@@ -33,9 +33,8 @@ jobs from the API after reinstalling.
    agreement and share the worker invite. Open the invite with the assigned
    wallet, accept the agreement, then follow the [two-wallet checklist](docs/STELLAR_ANDROID_TESTNET.md).
 
-The existing [Testnet transaction evidence](docs/STELLAR_ANDROID_TESTNET.md#live-https-api-smoke-test)
-predates Full Orbit. The [branch comparison](https://github.com/StellarRep/ClockIn/compare/0c9c563...stellar-full-orbit)
-shows the work added for the hackathon. Shared hosting and the full Android
+The [hosted Testnet transaction evidence](docs/STELLAR_ANDROID_TESTNET.md#full-orbit-hosted-api) records the Full Orbit smoke test. The [branch comparison](https://github.com/StellarRep/ClockIn/compare/0c9c563...stellar-full-orbit)
+shows the work added for the hackathon. The shared deployment and full Android
 device run are tracked in [#20](https://github.com/StellarRep/ClockIn/issues/20)
 and [#10](https://github.com/StellarRep/ClockIn/issues/10).
 
