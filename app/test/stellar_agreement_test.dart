@@ -259,6 +259,10 @@ void main() {
   testWidgets('only verified payout exposes a public Android receipt', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(800, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     String? shared;
     const channel = MethodChannel('com.clockin.clockin/device');
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -277,8 +281,8 @@ void main() {
       stage: 'paid',
     );
     final button = find.text('Share verified receipt');
-    await tester.scrollUntilVisible(button, 250);
     await tester.tap(button);
+    await tester.pump();
     expect(shared, contains('Stellar Testnet'));
     expect(shared, contains('1.994 USDC'));
     expect(shared, contains('0.006 USDC'));
