@@ -180,6 +180,27 @@ export function mobileHandler({ audience, store, chain, now = defaultNow, log = 
     return view(job);
   }
 
+  function acceptAgreement({ id, version }, wallet) {
+    const job = participant(store.getJob(typeof id === 'string' ? id : ''), wallet);
+    if (job.worker !== wallet) {
+      throw new MobileApiError(403, 'wrong_role', 'Only the assigned worker can accept this agreement.');
+    }
+    const terms = store.getAgreement(job.id);
+    if (!terms?.acceptanceRequired || terms.version !== version) {
+      throw new MobileApiError(409, 'agreement_changed', 'Refresh the agreement before accepting.');
+    }
+    store.acceptAgreement(job.id, version, wallet, now());
+    return view(job);
+  }
+
+  function requireAccepted(job, action) {
+    if (action !== 'fund') return;
+    const terms = store.getAgreement(job.id);
+    if (terms?.acceptanceRequired && terms.acceptedBy !== job.worker) {
+      throw new MobileApiError(409, 'acceptance_required', 'The worker must accept the agreement before funding.');
+    }
+  }
+
   async function prepare(data, wallet) {
     const { action, id } = data;
     if (typeof id !== 'string' || !idPattern.test(id) || !Object.hasOwn(actions, action)) {
@@ -202,6 +223,7 @@ export function mobileHandler({ audience, store, chain, now = defaultNow, log = 
     if (job[step.signer] !== wallet) {
       throw new MobileApiError(403, 'wrong_role', 'Connect the wallet assigned to this escrow action.');
     }
+    requireAccepted(job, action);
     if (job.stage !== step.before) {
       throw new MobileApiError(409, 'wrong_stage', 'Refresh the job to see its next available action.');
     }
@@ -246,6 +268,7 @@ export function mobileHandler({ audience, store, chain, now = defaultNow, log = 
     if (attempt.signer !== wallet) {
       throw new MobileApiError(403, 'wrong_role', 'Only the wallet that prepared this transaction can submit it.');
     }
+    requireAccepted(store.getJob(attempt.jobId), attempt.action);
     chain.verifySignature(xdr, attempt);
     if (attempt.state !== 'pending' || attempt.expiresAt <= now() || attempt.signedXdr) {
       const latest = await reconcile(attempt);
@@ -275,6 +298,24 @@ export function mobileHandler({ audience, store, chain, now = defaultNow, log = 
       }
       const authentication = url.pathname.startsWith(`${path}/auth/`);
       limit(request, authentication);
+      const invite = url.pathname.match(/^\/invite\/(clockin-[0-9a-f-]+)$/);
+      if (method === 'GET' && invite && idPattern.test(invite[1])) {
+        const id = invite[1];
+        response.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+          'Referrer-Policy': 'no-referrer',
+        });
+        response.end(`<!doctype html><html lang="en"><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>ClockIn Stellar Testnet invite</title><main><h1>Open your ClockIn job</h1>
+          <p><a href="clockin-stellar://invite/${id}">Open in ClockIn for Android</a></p>
+          <p>If ClockIn is unavailable, install the
+          <a href="https://github.com/StellarRep/ClockIn/releases">Testnet build</a>
+          and paste this reference in Stellar jobs.</p><p><code>${id}</code></p></main></html>`);
+        return;
+      }
       if (method === 'POST' && url.pathname === `${path}/auth/challenge`) {
         return json(response, 200, auth.challenge((await body(request)).wallet));
       }
@@ -285,6 +326,8 @@ export function mobileHandler({ audience, store, chain, now = defaultNow, log = 
       switch (`${method} ${url.pathname}`) {
         case `POST ${path}/job`:
           return json(response, 200, createJob(await body(request), wallet));
+        case `POST ${path}/agreement/accept`:
+          return json(response, 200, acceptAgreement(await body(request), wallet));
         case `POST ${path}/prepare`:
           return json(response, 200, await prepare(await body(request), wallet));
         case `POST ${path}/submit`:

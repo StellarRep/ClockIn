@@ -1,5 +1,9 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'core/stellar/stellar_job.dart';
+import 'core/stellar/stellar_mobile_api.dart';
+import 'features/contracts/stellar_jobs_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/providers/app_providers.dart';
 import 'core/theme/app_colors.dart';
@@ -66,9 +70,55 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   int _currentIndex = 2; // Defaults to Connect tab (index 2) when disconnected
 
+  static const _device = MethodChannel('com.clockin.clockin/device');
+
+  Future<void> _showStellarInvite(String? link) async {
+    if (!mounted || link == null) return;
+    final uri = Uri.tryParse(link);
+    final valid = uri != null &&
+        uri.scheme == 'clockin-stellar' &&
+        uri.authority == 'invite' &&
+        !uri.hasQuery &&
+        !uri.hasFragment &&
+        uri.pathSegments.length == 1 &&
+        isStellarJobId(uri.pathSegments.single);
+    if (!valid || !StellarMobileApi.isAvailable) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(valid
+            ? 'Install the Stellar Testnet build to open this invitation.'
+            : 'Ask the client for a valid ClockIn job invitation.')),
+      );
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => StellarJobsScreen(inviteReference: uri.pathSegments.single),
+    ));
+  }
+
+  Future<void> _listenForStellarInvites() async {
+    if (!mounted) return;
+    _device.setMethodCallHandler((call) async {
+      if (call.method == 'stellarInvite') {
+        await _showStellarInvite(call.arguments as String?);
+      }
+    });
+    try {
+      await _showStellarInvite(await _device.invokeMethod<String>('takeStellarInvite'));
+    } on MissingPluginException {
+      // Stellar invite delivery uses the Android activity.
+    }
+  }
+
+  @override
+  void dispose() {
+    _device.setMethodCallHandler(null);
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _listenForStellarInvites());
     final wallet = ref.read(walletStateProvider);
     _currentIndex = wallet.isConnected ? 0 : 2;
     if (wallet.isConnected && wallet.address != null) {

@@ -92,6 +92,13 @@ class StellarMobileApi {
   Future<String>? _signIn;
   String? _signingInWallet;
 
+  Future<void> acceptAgreement(String wallet, String id, int version) async {
+    await _authenticated(wallet, 'POST', '/agreement/accept', body: {
+      'id': id,
+      'version': version,
+    });
+  }
+
   Future<StellarPreparedAction> prepare({
     required String wallet,
     required String jobId,

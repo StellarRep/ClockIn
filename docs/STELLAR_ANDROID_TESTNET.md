@@ -115,3 +115,20 @@ protocol fee. The Varial and Android walkthrough is tracked in issue #10.
 | Mark ready | [096de03c](https://stellar.expert/explorer/testnet/tx/096de03c6d51626bf137b9540bd9e964847cdcef36f9c918e320232312ad5114) |
 | Approve | [3732335c](https://stellar.expert/explorer/testnet/tx/3732335c41a0734eca837ba49e386c8b764cad7bc961d7c7a192dabd734235a9) |
 | Release | [f72c48ca](https://stellar.expert/explorer/testnet/tx/f72c48cac23992eb78f20396d08655c1551a6bce0cd88f2414332b71f37e4036) |
+
+### Worker invitations and acceptance
+
+For a new agreement, save the private terms and copy the worker invitation
+from the job. The HTTPS page lets the worker open ClockIn or copy the job
+reference into **Stellar jobs**. The link shares the reference only. The
+worker connects the assigned Testnet wallet to read and accept the agreement.
+
+Acceptance applies to the saved version. To change saved terms, create a new
+agreement and share its new invitation. The original job and any existing
+balance stay tied to the original terms. Jobs saved before the acceptance
+feature can continue under their original flow. The API checks acceptance
+before preparing and submitting a funding operation. Someone using the
+escrow contract outside ClockIn can deposit without this API check. If an
+unexpected deposit changes the on-chain balance, ClockIn blocks further
+funding and shows that the escrow changed. Keep the reference and contact the
+operator to reconcile the existing deposit before proceeding.

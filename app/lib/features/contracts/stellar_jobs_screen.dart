@@ -219,14 +219,16 @@ class _StellarJobCreateScreenState
 }
 
 class StellarJobsScreen extends ConsumerStatefulWidget {
-  const StellarJobsScreen({super.key});
+  const StellarJobsScreen({super.key, this.inviteReference});
+
+  final String? inviteReference;
 
   @override
   ConsumerState<StellarJobsScreen> createState() => _StellarJobsScreenState();
 }
 
 class _StellarJobsScreenState extends ConsumerState<StellarJobsScreen> {
-  final _escrow = TextEditingController();
+  late final _escrow = TextEditingController(text: widget.inviteReference);
   bool _busy = false;
   String? _error;
 
@@ -244,7 +246,7 @@ class _StellarJobsScreenState extends ConsumerState<StellarJobsScreen> {
     try {
       if (wallet.address == null) {
         await wallet.connect();
-        return;
+        if (wallet.address == null) return;
       }
       final id = await ref
           .read(stellarJobFlowProvider)
@@ -276,7 +278,7 @@ class _StellarJobsScreenState extends ConsumerState<StellarJobsScreen> {
               controller: _escrow,
               enabled: !_busy,
               decoration: const InputDecoration(
-                labelText: 'Shared Stellar escrow address',
+                labelText: 'Job reference or escrow address',
                 border: OutlineInputBorder(),
               ),
               autocorrect: false,
@@ -379,6 +381,13 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         wallet.address ==
         (action?.workerSigns == true ? job.worker : job.client);
     final busy = _busy || wallet.busy;
+    final agreement = member
+        ? ref.watch(stellarAgreementProvider((id: job.id, wallet: wallet.address!)))
+        : null;
+    final canFund = agreement?.hasValue == true &&
+        (agreement?.value?.acceptanceRequired != true ||
+            agreement?.value?.acceptedAt != null);
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -397,13 +406,38 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         const Text('Job reference'),
         SelectableText(job.id),
         const SizedBox(height: 12),
-        _StellarAgreementCard(job: job, wallet: wallet.address),
+        _StellarAgreementCard(
+          job: job, wallet: wallet.address, busy: busy,
+          onAccept: (address, version) => _run(() async {
+            await ref.read(stellarMobileApiProvider).acceptAgreement(address, job.id, version);
+            ref.invalidate(stellarAgreementProvider((id: job.id, wallet: address)));
+          }),
+        ),
         const SizedBox(height: 16),
         const Text('Client wallet'),
         SelectableText(job.client),
         const SizedBox(height: 12),
         const Text('Worker wallet'),
         SelectableText(job.worker),
+        if (member &&
+            wallet.address == job.client &&
+            job.agreement != null &&
+            StellarMobileApi.configuredOrigin != null)
+          OutlinedButton.icon(
+            onPressed: () async {
+              final link = StellarMobileApi.configuredOrigin!.replace(
+                path: '/invite/${job.id}',
+              );
+              await Clipboard.setData(ClipboardData(text: link.toString()));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Worker invitation copied.')),
+                );
+              }
+            },
+            icon: const Icon(Icons.link),
+            label: const Text('Copy worker invitation'),
+          ),
         if (job.escrowAddress case final escrow?) ...[
           const SizedBox(height: 12),
           const Text('Escrow address'),
@@ -460,7 +494,8 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
             ),
           )
         else ...[
-          if (job.pendingHash == null && action != null && signer)
+          if (job.pendingHash == null && action != null && signer &&
+              (action != StellarJobAction.fund || canFund))
             FilledButton(
               onPressed: busy
                   ? null
@@ -475,9 +510,11 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
               onPressed: busy
                   ? null
                   : () => _run(
-                      () => ref
-                          .read(stellarJobFlowProvider)
-                          .refresh(job.id, retrySigned: true),
+                      () async {
+                        ref.invalidate(stellarAgreementProvider((id: job.id, wallet: wallet.address!)));
+                        await ref.read(stellarJobFlowProvider)
+                            .refresh(job.id, retrySigned: true);
+                      },
                     ),
               child: const Text('Check status'),
             ),
@@ -489,10 +526,14 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
 }
 
 class _StellarAgreementCard extends ConsumerWidget {
-  const _StellarAgreementCard({required this.job, required this.wallet});
+  const _StellarAgreementCard({
+    required this.job, required this.wallet, required this.busy, required this.onAccept,
+  });
 
   final StellarJobRecord job;
   final String? wallet;
+  final bool busy;
+  final void Function(String, int) onAccept;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -537,6 +578,16 @@ class _StellarAgreementCard extends ConsumerWidget {
                   'No written terms were saved for this job. Confirm the work details with the other participant.',
                 )
               else ...[
+                if (terms.acceptanceRequired)
+                  Text(terms.acceptedAt == null
+                      ? 'Awaiting worker acceptance'
+                      : 'Accepted by the worker'),
+                if (terms.acceptanceRequired && terms.acceptedAt == null &&
+                    address == job.worker && (job.stage == StellarJobStage.draft || job.stage == StellarJobStage.created))
+                  TextButton(
+                    onPressed: busy ? null : () => onAccept(address, terms.version),
+                    child: const Text('Accept agreement'),
+                  ),
                 SelectableText(
                   terms.title,
                   style: Theme.of(context).textTheme.titleMedium,

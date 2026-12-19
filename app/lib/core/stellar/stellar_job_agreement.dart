@@ -3,6 +3,8 @@ class StellarJobAgreement {
     required this.title,
     required this.completionCriteria,
     required this.dueDate,
+    this.acceptanceRequired = false,
+    this.acceptedAt,
   });
 
   factory StellarJobAgreement.create({
@@ -52,11 +54,22 @@ class StellarJobAgreement {
     }) {
       final dueDate = (value as Map)['dueDate'];
       if (dueDate == null || dueDate is String) {
-        return StellarJobAgreement.create(
+        final agreement = StellarJobAgreement.create(
           title: title,
           completionCriteria: criteria,
           dueDate: dueDate as String?,
         );
+        final acceptanceRequired = value['acceptanceRequired'] == true;
+        final acceptedAt = value['acceptedAt'];
+        if (acceptedAt == null || (acceptedAt is int && acceptedAt > 0)) {
+          return StellarJobAgreement._(
+            title: agreement.title,
+            completionCriteria: agreement.completionCriteria,
+            dueDate: agreement.dueDate,
+            acceptanceRequired: acceptanceRequired,
+            acceptedAt: acceptedAt as int?,
+          );
+        }
       }
     }
     throw const FormatException('The server returned an invalid agreement.');
@@ -66,6 +79,8 @@ class StellarJobAgreement {
   final String title;
   final String completionCriteria;
   final String? dueDate;
+  final bool acceptanceRequired;
+  final int? acceptedAt;
 
   Map<String, Object?> toJson() => {
     'version': version,

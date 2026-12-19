@@ -116,13 +116,14 @@ class StellarJobFlow {
 
   Future<String> openEscrow(String escrow) async {
     final reference = escrow.trim();
-    if (!isStellarContractId(reference)) {
+    final isJob = isStellarJobId(reference);
+    if (!isJob && !isStellarContractId(reference)) {
       throw const FormatException(
-        'Enter the Stellar escrow address shared by the client.',
+        'Enter the ClockIn job reference or Stellar escrow address shared by the client.',
       );
     }
     final job = await _api.job(_wallet(), reference);
-    if (job.escrowAddress != reference) {
+    if (isJob ? job.id != reference : job.escrowAddress != reference) {
       throw const FormatException(
         'The server returned a different Stellar escrow.',
       );

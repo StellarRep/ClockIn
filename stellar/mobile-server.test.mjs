@@ -121,6 +121,7 @@ async function fixture(t) {
   }
   return {
     call, login,
+    origin: new URL(origin).origin,
     confirm: (hash) => confirmed.add(hash),
     checkPayout: () => { checkedPayout = true; },
     advanceTime: (seconds) => { time += seconds; },
@@ -196,7 +197,8 @@ test('private agreement is identical for both participants and survives a restar
   assert.equal((await api.call('/job', { body: job })).code, 401);
   const created = await api.call('/job', { token, body: job });
   assert.equal(created.code, 200);
-  assert.deepEqual(created.data.agreement, agreement);
+  const waiting = { ...agreement, acceptanceRequired: true, acceptedAt: null, acceptedBy: null };
+  assert.deepEqual(created.data.agreement, waiting);
   assert.deepEqual((await api.call('/job', { token, body: job })).data, created.data);
   for (const field of ['title', 'completionCriteria', 'dueDate', 'version']) {
     const changed = { ...agreement, [field]: { title: 'Other work', completionCriteria: 'Different delivery', dueDate: null, version: 2 }[field] };
@@ -207,7 +209,7 @@ test('private agreement is identical for both participants and survives a restar
   assert.equal(hidden.code, 404);
   assert.ok(!JSON.stringify(hidden.data).includes(agreement.title));
   const confirmed = await runAction(api, id, 'create', token, client, { worker: job.worker, amount: job.amount });
-  assert.deepEqual(confirmed.job.agreement, agreement);
+  assert.deepEqual(confirmed.job.agreement, waiting);
   assert.ok(!JSON.stringify(api.preparedJobs).includes(agreement.title));
   assert.ok(!JSON.stringify(api.preparedJobs).includes(agreement.completionCriteria));
   for (const reference of [id, escrow]) {
@@ -222,7 +224,20 @@ test('private agreement is identical for both participants and survives a restar
   token = await api.login(client);
   workerToken = await api.login(worker);
   const recovered = await api.call('/job?ref=' + escrow, { token: workerToken });
-  assert.deepEqual(recovered.data.agreement, agreement);
+  assert.deepEqual(recovered.data.agreement, waiting);
+  const fund = { id, action: 'fund' };
+  assert.equal((await api.call('/prepare', { token, body: fund })).data.code, 'acceptance_required');
+  const accept = { id, version: 1 };
+  assert.equal((await api.call('/agreement/accept', { token, body: accept })).code, 403);
+  assert.equal((await api.call('/agreement/accept', {
+    token: workerToken, body: { ...accept, version: 2 },
+  })).data.code, 'agreement_changed');
+  const accepted = await api.call('/agreement/accept', { token: workerToken, body: accept });
+  assert.equal(accepted.code, 200);
+  assert.equal(accepted.data.agreement.acceptedBy, worker.publicKey());
+  api.advanceTime(1);
+  assert.deepEqual((await api.call('/agreement/accept', { token: workerToken, body: accept })).data, accepted.data);
+  assert.equal((await api.call('/prepare', { token, body: fund })).code, 200);
   assert.equal(recovered.data.amount, job.amount);
   assert.deepEqual((await api.call('/job?ref=' + escrow, { token })).data, recovered.data);
 });
@@ -310,4 +325,22 @@ test('only a ledger-confirmed expiry permits preparing a new transaction', async
   const second = await api.call('/prepare', { token, body });
   assert.equal(second.code, 200);
   assert.notEqual(second.data.hash, first.data.hash);
+});
+
+test('health and public invite expose no private job data and sign-in is limited', async (t) => {
+  const api = await fixture(t);
+  assert.deepEqual(await api.call('/../..' + '/health/live'), { code: 200, data: { status: 'ok' } });
+  assert.deepEqual(await api.call('/../..' + '/health/ready'), { code: 200, data: { status: 'ready' } });
+  const id = 'clockin-' + randomUUID();
+  const invite = await fetch(api.origin + '/invite/' + id);
+  assert.equal(invite.status, 200);
+  assert.match(await invite.text(), new RegExp('clockin-stellar://invite/' + id));
+  const invalid = await fetch(api.origin + '/invite/not-a-job');
+  assert.equal(invalid.status, 401);
+  for (let index = 0; index < 30; index++) {
+    assert.equal((await api.call('/auth/challenge', { body: { wallet: client.publicKey() } })).code, 200);
+  }
+  assert.equal((await api.call('/auth/challenge', { body: { wallet: client.publicKey() } })).code, 429);
+  api.advanceTime(60);
+  assert.equal((await api.call('/auth/challenge', { body: { wallet: client.publicKey() } })).code, 200);
 });

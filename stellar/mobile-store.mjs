@@ -24,6 +24,10 @@ export function mobileStore(filename) {
       jobId TEXT PRIMARY KEY REFERENCES jobs(id), version INTEGER NOT NULL CHECK (version = 1),
       title TEXT NOT NULL, completionCriteria TEXT NOT NULL, dueDate TEXT
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS agreement_acceptance (
+      jobId TEXT PRIMARY KEY REFERENCES job_agreements(jobId),
+      version INTEGER NOT NULL, acceptedBy TEXT, acceptedAt INTEGER
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS attempts (
       hash TEXT PRIMARY KEY, jobId TEXT NOT NULL REFERENCES jobs(id),
       action TEXT NOT NULL, signer TEXT NOT NULL, unsignedXdr TEXT NOT NULL,
@@ -56,6 +60,13 @@ export function mobileStore(filename) {
   const create = db.prepare('INSERT OR IGNORE INTO jobs (id, client, worker, amount) VALUES (?, ?, ?, ?)');
   const agreementByJob = db.prepare('SELECT version, title, completionCriteria, dueDate FROM job_agreements WHERE jobId = ?');
   const createAgreement = db.prepare('INSERT INTO job_agreements (jobId, version, title, completionCriteria, dueDate) VALUES (?, ?, ?, ?, ?)');
+  const acceptanceByJob = db.prepare(
+    'SELECT version, acceptedBy, acceptedAt FROM agreement_acceptance WHERE jobId = ?');
+  const requireAcceptance = db.prepare('INSERT INTO agreement_acceptance (jobId, version) VALUES (?, ?)');
+  const accept = db.prepare(`
+    UPDATE agreement_acceptance SET acceptedBy = ?, acceptedAt = ?
+    WHERE jobId = ? AND version = ? AND acceptedAt IS NULL
+  `);
   const reserve = db.prepare(`
     INSERT INTO attempts (hash, jobId, action, signer, unsignedXdr, fee, expiresAt, preparedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -73,7 +84,17 @@ export function mobileStore(filename) {
     },
     getJob: (id) => byId.get(id),
     getJobByEscrow: (escrow) => byEscrow.get(escrow),
-    getAgreement: (id) => agreementByJob.get(id),
+    getAgreement(id) {
+      const agreement = agreementByJob.get(id);
+      if (!agreement) return undefined;
+      const acceptance = acceptanceByJob.get(id);
+      return { ...agreement, acceptanceRequired: !!acceptance,
+        acceptedBy: acceptance?.acceptedBy ?? null, acceptedAt: acceptance?.acceptedAt ?? null };
+    },
+    acceptAgreement(id, version, worker, time) {
+      accept.run(worker, time, id, version);
+      return acceptanceByJob.get(id);
+    },
     getAttempt: (hash) => byHash.get(hash),
     pending: (id) => pending.get(id),
     pendingForSigner: (wallet) => pendingForSigner.get(wallet),
@@ -83,6 +104,7 @@ export function mobileStore(filename) {
         const result = create.run(id, client, worker, amount);
         if (result.changes === 1 && agreement) {
           createAgreement.run(id, agreement.version, agreement.title, agreement.completionCriteria, agreement.dueDate);
+          requireAcceptance.run(id, agreement.version);
         }
         return byId.get(id);
       });
