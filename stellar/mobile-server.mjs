@@ -59,9 +59,29 @@ function validatePaymentTerms(worker, amount, client) {
   }
 }
 
-export function mobileHandler({ audience, store, chain, now = defaultNow }) {
+export function mobileHandler({ audience, store, chain, now = defaultNow, log = () => {} }) {
   const auth = walletAuth({ audience, now });
   const preparing = new Set();
+  const requests = new Map();
+  let windowEnd = 0;
+  let total = 0;
+
+  function limit(request, authentication) {
+    const time = now();
+    if (time >= windowEnd) {
+      requests.clear();
+      total = 0;
+      windowEnd = time + 60;
+    }
+    const source = request.socket.remoteAddress;
+    const key = `${source}:${authentication}`;
+    const used = requests.get(key) ?? 0;
+    if (total >= 600 || used >= (authentication ? 30 : 120)) {
+      throw new MobileApiError(429, 'try_later', 'Too many requests. Try again in a minute.');
+    }
+    total++;
+    requests.set(key, used + 1);
+  }
 
   function view(job) {
     const active = store.pending(job.id);
@@ -246,6 +266,15 @@ export function mobileHandler({ audience, store, chain, now = defaultNow }) {
     try {
       const url = new URL(request.url, audience);
       const method = request.method;
+      if (method === 'GET' && url.pathname === '/health/live') {
+        return json(response, 200, { status: 'ok' });
+      }
+      if (method === 'GET' && url.pathname === '/health/ready') {
+        const ready = store.isReadable();
+        return json(response, ready ? 200 : 503, { status: ready ? 'ready' : 'unavailable' });
+      }
+      const authentication = url.pathname.startsWith(`${path}/auth/`);
+      limit(request, authentication);
       if (method === 'POST' && url.pathname === `${path}/auth/challenge`) {
         return json(response, 200, auth.challenge((await body(request)).wallet));
       }
@@ -274,6 +303,7 @@ export function mobileHandler({ audience, store, chain, now = defaultNow }) {
       if (error instanceof MobileApiError) {
         return json(response, error.status, { code: error.code, error: error.message });
       }
+      log('stellar_request_failed');
       return json(response, 502, { code: 'stellar_unavailable', error: 'Stellar Testnet could not complete the request. Check the job before retrying.' });
     }
   };
@@ -293,7 +323,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!apiKey?.trim() || !validContract(factory) || !audience || !database || !keyFile || !certFile) {
     throw new Error('Configure the mobile origin, database, TLS files, Testnet factory, and Trustless Work key.');
   }
-  const handler = mobileHandler({ audience, store: mobileStore(database), chain: stellarMobileChain({ apiKey: apiKey.trim(), factory }) });
+  const store = mobileStore(database);
+  const handler = mobileHandler({
+    audience, store, chain: stellarMobileChain({ apiKey: apiKey.trim(), factory }),
+    log: (event) => console.error(event),
+  });
   const server = createServer({ key: readFileSync(keyFile), cert: readFileSync(certFile), minVersion: 'TLSv1.2' }, handler);
   server.requestTimeout = 30_000;
   server.headersTimeout = 10_000;

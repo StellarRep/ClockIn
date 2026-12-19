@@ -63,6 +63,14 @@ export function mobileStore(filename) {
 
   return {
     close: () => db.close(),
+    isReadable() {
+      try {
+        db.prepare('SELECT id FROM jobs LIMIT 1').get();
+        return true;
+      } catch {
+        return false;
+      }
+    },
     getJob: (id) => byId.get(id),
     getJobByEscrow: (escrow) => byEscrow.get(escrow),
     getAgreement: (id) => agreementByJob.get(id),
