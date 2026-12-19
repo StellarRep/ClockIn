@@ -132,7 +132,11 @@ class StellarJobFlow {
     return job.id;
   }
 
-  Future<void> act(String id, StellarJobAction action) =>
+  Future<void> act(
+    String id,
+    StellarJobAction action, {
+    Future<bool> Function(BigInt feeStroops)? confirmFee,
+  }) =>
       _serialized(id, () async {
         final job = await _job(id);
         final address = _wallet(job);
@@ -162,6 +166,13 @@ class StellarJobFlow {
             clientFeeStroops: prepared.feeStroops,
           );
           if (!result.passesPreflight) throw StellarReadinessBlocked(result);
+        }
+        if (confirmFee != null && !await confirmFee(prepared.feeStroops)) return;
+        if (_wallet(job) != address) {
+          throw const StellarWalletException('The active Stellar wallet changed. Try again.');
+        }
+        if (DateTime.now().millisecondsSinceEpoch ~/ 1000 >= prepared.expiresAt && confirmFee != null) {
+          throw const StellarApiException('transaction_expired', 'This fee quote expired. Check status before signing again.');
         }
         final signed = await _signXdr(prepared.xdr, address);
         final saved = await _repository.savePending(

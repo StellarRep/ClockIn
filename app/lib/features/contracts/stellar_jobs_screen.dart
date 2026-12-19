@@ -26,9 +26,14 @@ String _guidance(StellarUsdcReadiness readiness) => [
   ...readiness.worker.issues.map((issue) => 'Worker wallet. ${issue.guidance}'),
 ].join('\n');
 
+const _androidShare = MethodChannel('com.clockin.clockin/device');
+
+Uri _transactionLink(String hash) =>
+    Uri.https('stellar.expert', '/explorer/testnet/tx/$hash');
+
 Future<void> _openTransaction(BuildContext context, String hash) async {
   final opened = await launchUrl(
-    Uri.https('stellar.expert', '/explorer/testnet/tx/$hash'),
+    _transactionLink(hash),
     mode: LaunchMode.externalApplication,
   );
   if (!opened && context.mounted) {
@@ -372,6 +377,35 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
     );
   }
 
+  Future<bool> _confirmPayment(StellarJobRecord job, BigInt feeStroops) async {
+    if (!mounted) return false;
+    final estimatedFee = job.amountUnits * BigInt.from(30) ~/ BigInt.from(10000);
+    final payout = job.amountUnits - estimatedFee;
+    return await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Review Stellar Testnet funding'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Fund ${formatStellarUsdc(job.amountUnits)} USDC'),
+            Text('Estimated protocol fee ${formatStellarUsdc(estimatedFee)} USDC'),
+            const Text('Platform fee 0 USDC'),
+            Text('Expected worker payout ${formatStellarUsdc(payout)} USDC'),
+            Text('Network fee limit ${formatStellarUsdc(feeStroops)} XLM'),
+            const SizedBox(height: 8),
+            const Text('The verified payout receipt shows the confirmed amounts.'),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue to Varial')),
+        ],
+      ),
+    ) ?? false;
+  }
+
   Widget _details(StellarJobRecord job, StellarWallet wallet) {
     final action = StellarJobAction.forStage(job.stage);
     final member =
@@ -456,7 +490,8 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         ],
         if (job.stage == StellarJobStage.paid &&
             job.payoutUnits != null &&
-            job.releaseHash != null)
+            job.releaseHash != null &&
+            job.escrowAddress != null)
           _StellarPayoutReceipt(job: job),
         if (job.createHash != null || job.pendingHash != null)
           ExpansionTile(
@@ -501,7 +536,13 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
                   ? null
                   : () => _run(
                       () =>
-                          ref.read(stellarJobFlowProvider).act(job.id, action),
+                          ref.read(stellarJobFlowProvider).act(
+                            job.id,
+                            action,
+                            confirmFee: action == StellarJobAction.fund
+                                ? (fee) => _confirmPayment(job, fee)
+                                : null,
+                          ),
                     ),
               child: Text(action.label),
             ),
@@ -636,6 +677,28 @@ class _StellarPayoutReceipt extends StatelessWidget {
             TextButton(
               onPressed: () => _openTransaction(context, job.releaseHash!),
               child: const Text('View Stellar transaction'),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.share_outlined),
+              label: const Text('Share verified receipt'),
+              onPressed: () async {
+                final text = [
+                  'ClockIn verified payout · Stellar Testnet',
+                  'Worker received ${formatStellarUsdc(received)} USDC',
+                  'Protocol fee ${formatStellarUsdc(fee)} USDC',
+                  'Escrow ${job.escrowAddress}',
+                  _transactionLink(job.releaseHash!).toString(),
+                ].join('\n');
+                try {
+                  await _androidShare.invokeMethod<void>('shareText', text);
+                } on PlatformException {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Could not share this receipt.')),
+                    );
+                  }
+                }
+              },
             ),
           ],
         ),

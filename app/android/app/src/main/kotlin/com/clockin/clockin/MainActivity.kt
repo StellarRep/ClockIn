@@ -38,6 +38,19 @@ class MainActivity : FlutterActivity() {
                     result.success(pendingInvite)
                     pendingInvite = null
                 }
+                "shareText" -> {
+                    val text = call.arguments as? String
+                    if (text.isNullOrBlank()) {
+                        result.error("invalid_share", "Share text is missing.", null)
+                    } else {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        startActivity(Intent.createChooser(send, null))
+                        result.success(null)
+                    }
+                }
                 "isSeekerDevice" -> {
                     val model = Build.MODEL ?: ""
                     val brand = Build.BRAND ?: ""
