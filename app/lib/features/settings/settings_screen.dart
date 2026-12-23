@@ -1,3 +1,4 @@
+import '../wallet_connect/connect_wallet_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -107,6 +108,16 @@ class SettingsScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
             ],
+            if (!wallet.isConnected)
+              ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined),
+                title: const Text('Solana wallet'),
+                subtitle: const Text('Solana Devnet · Mobile Wallet Adapter'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const ConnectWalletScreen(closeOnConnect: true)),
+                ),
+              ),
             if (wallet.isConnected) ...[
               _buildConnectedWalletSection(context, ref, wallet, balanceAsync),
               const SizedBox(height: 20),

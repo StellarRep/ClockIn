@@ -26,17 +26,35 @@ class StellarWallet extends ChangeNotifier {
       defaultTargetPlatform == TargetPlatform.android &&
       projectId.isNotEmpty;
 
-  static const _varial = 'freighterwallet://wc';
   static const _walletTimeout = Duration(minutes: 1);
+  static const _pairingTimeout = Duration(minutes: 3);
   static const _signMessageMethod = 'stellar_signMessage';
 
   sign.ReownSignClient? _client;
   String? _topic;
   String? _address;
+  Uri? _pairingUri;
+  DateTime? _pairingDeadline;
+  DateTime? get pairingDeadline => _pairingDeadline;
+  Completer<void>? _cancel;
+
+  void cancelPairing() {
+    final cancel = _cancel;
+    if (cancel != null && !cancel.isCompleted) cancel.complete();
+  }
+
+  Future<void> reopenPairing() async {
+    final uri = _pairingUri;
+    if (uri != null && _pairingDeadline!.isAfter(DateTime.now())) {
+      await _openVarial(uri);
+    }
+  }
+
   bool _busy = false;
   bool _disposed = false;
   String? get address => _address;
   bool get busy => _busy;
+  Uri? get pairingUri => _pairingUri;
 
   Future<sign.ReownSignClient> _initialize() async {
     if (_client case final client?) return client;
@@ -92,7 +110,16 @@ class StellarWallet extends ChangeNotifier {
       if (uri == null || uri.scheme != 'wc') {
         throw const StellarWalletException('Could not start Stellar pairing.');
       }
-      final session = await _handoff(proposal.session.future, pairing: uri);
+      _pairingUri = uri;
+      _pairingDeadline = DateTime.now().add(_pairingTimeout);
+      final cancel = _cancel = Completer<void>();
+      if (!_disposed) notifyListeners();
+      final session = await Future.any([
+        _handoff(proposal.session.future, pairing: uri),
+        cancel.future.then<Never>(
+          (_) => throw const StellarWalletException('Pairing cancelled.'),
+        ),
+      ]);
       final address = _approvedAddress(session.namespaces);
       if (address == null) {
         await _disconnectSession(client, session.topic);
@@ -112,6 +139,10 @@ class StellarWallet extends ChangeNotifier {
             .catchError((Object _) {}),
       );
       rethrow;
+    } finally {
+      _pairingUri = null;
+      _pairingDeadline = null;
+      _cancel = null;
     }
   });
 
@@ -218,18 +249,27 @@ class StellarWallet extends ChangeNotifier {
 
   Future<T> _handoff<T>(Future<T> response, {Uri? pairing}) async {
     final responses = await Future.wait<Object?>([
-      response.timeout(_walletTimeout),
-      _openVarial(pairing).then((_) => null),
+      response.timeout(pairing == null ? _walletTimeout : _pairingTimeout),
+      _openVarial(pairing).then((_) => null).catchError((Object error) {
+        if (pairing == null) throw error;
+        // The pairing request remains available for Varial's scanner.
+        return null;
+      }),
     ], eagerError: true);
     return responses.first as T;
   }
 
+  @visibleForTesting
+  static Uri varialLink([Uri? pairing]) => Uri(
+    scheme: 'freighterwallet',
+    // Android opens Varial for the scheme. WalletKit handles this host.
+    host: 'wc-redirect',
+    queryParameters: pairing == null ? null : {'uri': pairing.toString()},
+  );
+
   Future<void> _openVarial([Uri? pairing]) async {
-    final target = pairing == null
-        ? _varial
-        : '$_varial?uri=${Uri.encodeComponent(pairing.toString())}';
     if (!await launchUrl(
-      Uri.parse(target),
+      varialLink(pairing),
       mode: LaunchMode.externalApplication,
     )) {
       throw const StellarWalletException(

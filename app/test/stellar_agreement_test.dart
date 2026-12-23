@@ -191,11 +191,21 @@ void main() {
         return StellarJobSnapshot.fromJson(_job(terms: _terms));
       });
       await _show(tester, wallet, api, terms: _terms);
-      expect(find.text(_id), findsOneWidget);
       expect(find.text(_terms.title), findsOneWidget);
       expect(find.text(_terms.completionCriteria), findsOneWidget);
       expect(find.text('Agreed amount: 2 USDC'), findsOneWidget);
       expect(find.text('Due 2028-02-29 · end of day UTC'), findsOneWidget);
+      final details = find.text('Wallets and job reference');
+      await tester.scrollUntilVisible(
+        details,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.text(_id), findsOneWidget);
+      expect(find.text(_client), findsOneWidget);
+      expect(find.text(_worker), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -305,6 +315,38 @@ void main() {
       stage: 'released',
     );
     expect(find.text('Share verified receipt'), findsNothing);
+  });
+
+  testWidgets('draft waits for the assigned worker before escrow creation', (
+    tester,
+  ) async {
+    var accepted = false;
+    final api = _Api(
+      (_) async => StellarJobSnapshot.fromJson({
+        ..._job(stage: 'draft'),
+        'agreement': {
+          ..._terms.toJson(),
+          'acceptanceRequired': true,
+          if (accepted) 'acceptedAt': 123,
+        },
+      }),
+    );
+    await _show(tester, _Wallet(_client), api, terms: _terms, stage: 'draft');
+    expect(find.text('Awaiting worker acceptance'), findsOneWidget);
+    expect(find.text('Create escrow'), findsNothing);
+    accepted = true;
+    final refresh = find.text('Refresh agreement');
+    await tester.scrollUntilVisible(
+      refresh,
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(refresh.hitTestable(), findsOneWidget);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(find.text('Create escrow'), findsOneWidget);
   });
 
   testWidgets('legacy jobs have an explicit amount-only summary', (

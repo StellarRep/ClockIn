@@ -5,25 +5,88 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/models/escrow_contract.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/sol_price_service.dart';
+import '../../core/database/app_database.dart' show StellarJobRecord;
+import '../../core/stellar/stellar_job.dart';
+import '../../core/stellar/stellar_job_flow.dart';
 import '../../core/stellar/stellar_mobile_api.dart';
+import '../../core/stellar/stellar_signing_request.dart';
+import '../../core/stellar/stellar_wallet.dart';
+import '../settings/stellar_wallet_screen.dart';
+import '../stellar_ui.dart';
+import 'stellar_jobs_screen.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_header.dart';
 import '../../core/widgets/qr_scanner_sheet.dart';
 import 'contract_detail_screen.dart';
 import 'create_contract_screen.dart';
-import 'stellar_jobs_screen.dart';
 
-enum ContractFilter { all, employer, worker }
+enum ContractFilter { all, stellar, solana }
+
+enum ContractRole { all, client, worker }
 
 class ContractsListScreen extends ConsumerStatefulWidget {
   const ContractsListScreen({super.key});
 
   @override
-  ConsumerState<ContractsListScreen> createState() => _ContractsListScreenState();
+  ConsumerState<ContractsListScreen> createState() =>
+      _ContractsListScreenState();
 }
 
 class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
   ContractFilter _filter = ContractFilter.all;
+
+  ContractRole _role = ContractRole.all;
+  bool _restoring = false;
+  String? _restoreWallet;
+  String? _restoreCursor;
+
+  void _newContract() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StellarMobileApi.isAvailable
+            ? const _NewContractScreen()
+            : const CreateContractScreen(),
+      ),
+    );
+  }
+
+  Future<void> _restoreStellarJobs(StellarWallet wallet) async {
+    final address = wallet.address;
+    if (_restoring || address == null || wallet.busy) return;
+    setState(() => _restoring = true);
+    try {
+      final cursor = await ref
+          .read(stellarJobFlowProvider)
+          .restoreJobs(
+            address,
+            after: _restoreWallet == address ? _restoreCursor : null,
+          );
+      if (!mounted || wallet.address != address) return;
+      _restoreWallet = address;
+      _restoreCursor = cursor;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            cursor == null
+                ? 'Finished restoring Stellar contracts.'
+                : 'Page restored. More Stellar contracts are available.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final message = switch (error) {
+        StellarApiException(:final message) ||
+        StellarWalletException(:final message) => message,
+        _ => 'Could not restore Stellar contracts. Try again.',
+      };
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
 
   Future<void> _scanContractOrCounterpartyQr() async {
     final result = await QrScannerSheet.show(
@@ -85,78 +148,45 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
   @override
   Widget build(BuildContext context) {
     final wallet = ref.watch(walletStateProvider);
-    final contractsAsync = ref.watch(myContractsProvider);
-
+    final solana = ref.watch(myContractsProvider);
+    final solanaAddress = wallet.isConnected ? wallet.address : null;
+    final stellar = StellarMobileApi.isAvailable
+        ? ref.watch(stellarWalletProvider)
+        : null;
     return Scaffold(
       backgroundColor: AppColors.background,
-      // In the Scaffold's appBar slot like the other tabs, so it extends under
-      // the status bar and takes the scrolled-under tint.
       appBar: AppHeader(
-              address: wallet.isConnected ? wallet.address : null,
-              onCopyAddress: wallet.address != null
-                  ? () {
-                      Clipboard.setData(ClipboardData(text: wallet.address!));
-                      HapticFeedback.lightImpact();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Address copied.')),
-                      );
-                    }
-                  : null,
-            ),
-      body: Column(
-        children: [
-          if (StellarMobileApi.isAvailable)
-            ListTile(
-              leading: const Icon(Icons.payments_outlined),
-              title: const Text('Stellar jobs'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const StellarJobsScreen()),
+        showSolanaBranding: !StellarMobileApi.isAvailable,
+        address: solanaAddress,
+        onCopyAddress: solanaAddress == null
+            ? null
+            : () async {
+                await Clipboard.setData(ClipboardData(text: solanaAddress));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Address copied.')),
+                  );
+                }
+              },
+      ),
+      body: stellar == null
+          ? _buildContractList(solana, solanaAddress)
+          : ListenableBuilder(
+              listenable: stellar,
+              builder: (context, _) => Consumer(
+                builder: (context, ref, _) {
+                  final jobs = stellar.address == null
+                      ? null
+                      : ref.watch(stellarJobsProvider);
+                  return _buildContractList(
+                    solana,
+                    solanaAddress,
+                    stellar: stellar,
+                    jobs: jobs,
+                  );
+                },
               ),
             ),
-          Expanded(child: contractsAsync.when(
-                loading: () => const Center(
-                  child: CircularProgressIndicator(color: AppColors.primary),
-                ),
-                error: (err, _) => Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.error_outline_rounded,
-                            size: 48, color: AppColors.error),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Failed to load contracts',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          err.toString(),
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12,
-                            color: AppColors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                data: (allContracts) {
-                  if (allContracts.isEmpty) {
-                    return _buildEmptyState(context);
-                  }
-                  return _buildContractList(context, wallet.address, allContracts);
-                },
-              )),
-        ],
-      ),
       floatingActionButton: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -172,13 +202,7 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
           const SizedBox(width: 12),
           FloatingActionButton.extended(
             heroTag: 'create_contract_fab',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const CreateContractScreen(),
-                ),
-              );
-            },
+            onPressed: _newContract,
             backgroundColor: AppColors.primaryContainer,
             foregroundColor: Colors.white,
             elevation: 4,
@@ -196,440 +220,184 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 88,
-              height: 88,
-              decoration: BoxDecoration(
-                color: AppColors.primaryContainer.withValues(alpha: 0.1),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.gavel_rounded,
-                size: 42,
-                color: AppColors.primaryContainer,
-              ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              'No Contracts Yet',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: AppColors.onSurface,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Lock funds safely in a Solana escrow contract before work begins. Payment is automatically released only after the job is completed and approved.',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 14,
-                color: AppColors.onSurfaceVariant,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 32),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const CreateContractScreen(),
-                    ),
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryContainer,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: const Icon(Icons.add_rounded),
-                label: Text(
-                  'Create First Contract',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceContainerLowest,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.4)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.shield_outlined,
-                      size: 20, color: AppColors.primaryContainer),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Zero platform custody. Funds are held in Solana Program Derived Addresses (PDAs).',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11.5,
-                        color: AppColors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildContractList(
-    BuildContext context,
-    String? currentWallet,
-    List<EscrowContract> contracts,
-  ) {
-    final activeCount = contracts
-        .where((c) =>
-            c.status == ContractStatus.created ||
-            c.status == ContractStatus.funded ||
-            c.status == ContractStatus.inProgress)
-        .length;
+    AsyncValue<List<EscrowContract>> solana,
+    String? solanaAddress, {
+    StellarWallet? stellar,
+    AsyncValue<List<StellarJobRecord>>? jobs,
+  }) {
+    final showSolana = _filter != ContractFilter.stellar;
+    final showStellar = stellar != null && _filter != ContractFilter.solana;
+    final stellarAddress = stellar?.address;
+    bool matchesRole(bool client) => switch (_role) {
+      ContractRole.all => true,
+      ContractRole.client => client,
+      ContractRole.worker => !client,
+    };
 
-    // Locked value per currency, each scaled by its own decimals. Currencies
-    // are never summed together, and unverified mints are counted but not
-    // valued — their decimals and worth are unknown.
-    final lockedContracts = contracts.where((c) =>
-        c.status == ContractStatus.funded || c.status == ContractStatus.inProgress);
-    double lockedIn(EscrowCurrency currency) => lockedContracts
-        .where((c) => c.currency == currency)
-        .fold(0.0, (sum, c) => sum + c.amountUi);
+    final rows = <({DateTime date, Widget card})>[
+      if (showSolana && solanaAddress != null && !solana.isLoading)
+        for (final contract in solana.valueOrNull ?? const <EscrowContract>[])
+          if ((contract.isEmployer(solanaAddress) ||
+                  contract.isWorker(solanaAddress)) &&
+              matchesRole(contract.isEmployer(solanaAddress)))
+            (
+              date: contract.createdAt,
+              card: _buildContractCard(context, contract, solanaAddress),
+            ),
+      if (showStellar && stellarAddress != null)
+        for (final job in jobs?.valueOrNull ?? const <StellarJobRecord>[])
+          if (job.network == stellarTestnet &&
+              job.asset == stellarUsdc &&
+              job.issuer == stellarUsdcIssuer &&
+              (job.client == stellarAddress || job.worker == stellarAddress) &&
+              matchesRole(job.client == stellarAddress))
+            (date: job.updatedAt, card: _stellarCard(job, stellarAddress)),
+    ]..sort((a, b) => b.date.compareTo(a.date));
 
-    final totalSol = lockedIn(EscrowCurrency.sol);
-    final tokenTotals = <String>[
-      for (final currency in [EscrowCurrency.usdc, EscrowCurrency.skr])
-        if (lockedIn(currency) > 0)
-          '${_compactAmount(lockedIn(currency))} ${currency.symbol}',
-    ];
-    final unverifiedCount =
-        lockedContracts.where((c) => c.isUnknownMint).length;
-    if (unverifiedCount > 0) tokenTotals.add('$unverifiedCount unverified');
-    final hasTokenTotals = tokenTotals.isNotEmpty;
-
-    final completedCount =
-        contracts.where((c) => c.status == ContractStatus.completed).length;
-
-    // Filter list
-    final filteredContracts = contracts.where((c) {
-      if (_filter == ContractFilter.employer) {
-        return c.isEmployer(currentWallet);
-      } else if (_filter == ContractFilter.worker) {
-        return c.isWorker(currentWallet);
-      }
-      return true;
-    }).toList();
-
+    final loading =
+        (showSolana && solana.isLoading) ||
+        (showStellar && jobs?.isLoading == true);
+    final hasError =
+        (showSolana && solana.hasError) ||
+        (showStellar && jobs?.hasError == true);
     return RefreshIndicator(
-      color: AppColors.primary,
       onRefresh: () async {
-        ref.invalidate(myContractsProvider);
-        await ref.read(myContractsProvider.future);
+        if (showStellar && stellarAddress != null) {
+          ref.invalidate(stellarJobsProvider);
+        }
+        if (showSolana) {
+          ref.invalidate(myContractsProvider);
+          await ref
+              .read(myContractsProvider.future)
+              .then<void>((_) {}, onError: (Object _) {});
+        }
       },
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 104),
         children: [
-          // Header title
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'My Contracts',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.onSurface,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              Text(
-                'P2P Solana on-chain escrow agreements',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.onSurfaceVariant,
-                ),
-              ),
-            ],
+          Text(
+            'My Contracts',
+            style: Theme.of(context).textTheme.headlineSmall,
           ),
-          const SizedBox(height: 16),
-
-          // 3 Summary Cards
+          if (stellar != null)
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final (filter, label) in [
+                  (ContractFilter.all, 'All'),
+                  (ContractFilter.stellar, 'Stellar'),
+                  (ContractFilter.solana, 'Solana'),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: _filter == filter,
+                    onSelected: (_) => setState(() => _filter = filter),
+                  ),
+              ],
+            ),
           Row(
             children: [
-              Expanded(
-                child: _buildSummaryCard(
-                  label: 'ACTIVE',
-                  valueWidget: Row(
-                    children: [
-                      Text(
-                        '$activeCount',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.onSurface,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'open',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          color: AppColors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+              const Text('Role'),
+              const SizedBox(width: 12),
+              DropdownButton<ContractRole>(
+                value: _role,
+                items: const [
+                  DropdownMenuItem(
+                    value: ContractRole.all,
+                    child: Text('Any role'),
                   ),
-                  topTrailing: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: activeCount > 0 ? AppColors.success : AppColors.outlineVariant,
-                      shape: BoxShape.circle,
-                    ),
+                  DropdownMenuItem(
+                    value: ContractRole.client,
+                    child: Text('As client'),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildSummaryCard(
-                  label: 'ACTIVE VALUE',
-                  valueWidget: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        hasTokenTotals
-                            ? '${totalSol.toStringAsFixed(1)} SOL'
-                            : '${totalSol.toStringAsFixed(2)} SOL',
-                        style: GoogleFonts.jetBrainsMono(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.primaryContainer,
-                        ),
-                      ),
-                      Text(
-                        hasTokenTotals
-                            ? '+ ${tokenTotals.join(' · ')}'
-                            : (formatSolUsd(totalSol, ref.watch(solUsdPriceProvider).valueOrNull,
-                                        fractionDigits: 0) ??
-                                    'Native SOL'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.jetBrainsMono(
-                          fontSize: 10.5,
-                          fontWeight: hasTokenTotals ? FontWeight.w600 : FontWeight.w400,
-                          color: hasTokenTotals ? const Color(0xFF6750A4) : AppColors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                  DropdownMenuItem(
+                    value: ContractRole.worker,
+                    child: Text('As worker'),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildSummaryCard(
-                  label: 'COMPLETED',
-                  valueWidget: Row(
-                    children: [
-                      Text(
-                        '$completedCount',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.onSurface,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'ok',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.success,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                ],
+                onChanged: (role) {
+                  if (role != null) setState(() => _role = role);
+                },
               ),
             ],
           ),
-          const SizedBox(height: 16),
-
-          // Segmented Filter Pills
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
+          if (showStellar)
+            Wrap(
+              spacing: 8,
               children: [
-                _buildFilterTab(ContractFilter.all, 'All (${contracts.length})'),
-                _buildFilterTab(
-                  ContractFilter.employer,
-                  'As Employer (${contracts.where((c) => c.isEmployer(currentWallet)).length})',
-                ),
-                _buildFilterTab(
-                  ContractFilter.worker,
-                  'As Worker (${contracts.where((c) => c.isWorker(currentWallet)).length})',
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Cards list
-          if (filteredContracts.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 40),
-              child: Center(
-                child: Text(
-                  'No contracts match this filter',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13.5,
-                    color: AppColors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            )
-          else
-            ...filteredContracts.map((contract) => _buildContractCard(context, contract, currentWallet)),
-
-          const SizedBox(height: 16),
-          // Trust Note
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.primaryFixedDim.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: AppColors.primaryContainer.withValues(alpha: 0.2),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(
-                  Icons.lock_outline_rounded,
-                  size: 16,
-                  color: AppColors.primaryContainer,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'All escrow funds are locked directly in decentralized Solana PDA vaults. Non-custodial and trustless.',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 11.5,
-                      color: AppColors.primary,
-                      height: 1.4,
+                TextButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          const StellarJobsScreen(inviteReference: ''),
                     ),
                   ),
+                  icon: const Icon(Icons.mail_outline),
+                  label: const Text('Open Stellar invitation'),
                 ),
+                if (stellarAddress == null)
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const StellarWalletScreen(),
+                      ),
+                    ),
+                    child: const Text('Connect Varial'),
+                  )
+                else
+                  TextButton(
+                    onPressed: _restoring || stellar.busy
+                        ? null
+                        : () => _restoreStellarJobs(stellar),
+                    child: Text(
+                      _restoring
+                          ? 'Restoring…'
+                          : _restoreWallet == stellarAddress &&
+                                _restoreCursor != null
+                          ? 'Restore more Stellar contracts'
+                          : 'Restore Stellar contracts',
+                    ),
+                  ),
               ],
             ),
-          ),
+          if (loading) const LinearProgressIndicator(),
+          if (showSolana && solana.hasError)
+            const Text('Could not load Solana contracts. Pull down to retry.'),
+          if (showStellar && jobs?.hasError == true)
+            const Text('Could not load Stellar contracts. Pull down to retry.'),
+          if (rows.isEmpty && !loading && !hasError)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Text(
+                'No contracts to show. Create a contract or connect the wallet you used for an existing one.',
+              ),
+            ),
+          for (final row in rows) row.card,
         ],
       ),
     );
   }
 
-  Widget _buildSummaryCard({
-    required String label,
-    required Widget valueWidget,
-    Widget? topTrailing,
-  }) {
-    return Container(
-      height: 86,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.4)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.onSurfaceVariant,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              ),
-              ?topTrailing,
-            ],
-          ),
-          valueWidget,
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFilterTab(ContractFilter filter, String title) {
-    final isSelected = _filter == filter;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          setState(() => _filter = filter);
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: isSelected ? AppColors.surfaceContainerLowest : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 3,
-                      offset: const Offset(0, 1),
-                    )
-                  ]
-                : null,
-          ),
-          child: Text(
-            title,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 11.5,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-              color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
-            ),
-          ),
+  Widget _stellarCard(StellarJobRecord job, String address) {
+    final amount = job.stage == StellarJobStage.paid
+        ? job.payoutUnits ?? job.amountUnits
+        : job.amountUnits;
+    final status = job.pendingHash == null
+        ? job.stage.label
+        : 'Transaction pending';
+    final counterparty = job.client == address ? job.worker : job.client;
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.handshake_outlined),
+        title: Text('${formatStellarUsdc(amount)} USDC'),
+        subtitle: Text(
+          'Stellar Testnet · ${job.client == address ? "Client" : "Worker"}\n$status · ${shortAddress(counterparty)}',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => StellarJobScreen(id: job.id)),
         ),
       ),
     );
@@ -642,7 +410,9 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
   ) {
     final isEmployer = contract.isEmployer(currentWallet);
     final counterpartyRole = isEmployer ? 'Worker' : 'Employer';
-    final counterpartyAddress = isEmployer ? contract.shortWorker : contract.shortEmployer;
+    final counterpartyAddress = isEmployer
+        ? contract.shortWorker
+        : contract.shortEmployer;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -654,7 +424,8 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => ContractDetailScreen(contractId: contract.contractId),
+                builder: (_) =>
+                    ContractDetailScreen(contractId: contract.contractId),
               ),
             );
           },
@@ -669,6 +440,11 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const Text(
+                  'Solana Devnet',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
                 // Top Row: Role + Status Badges + Escrow ID
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -677,10 +453,15 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
                       children: [
                         // Role Badge
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: isEmployer
-                                ? AppColors.primaryContainer.withValues(alpha: 0.12)
+                                ? AppColors.primaryContainer.withValues(
+                                    alpha: 0.12,
+                                  )
                                 : AppColors.success.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(6),
                           ),
@@ -689,7 +470,9 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 10,
                               fontWeight: FontWeight.w800,
-                              color: isEmployer ? AppColors.primary : AppColors.success,
+                              color: isEmployer
+                                  ? AppColors.primary
+                                  : AppColors.success,
                               letterSpacing: 0.5,
                             ),
                           ),
@@ -700,9 +483,14 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
                         if (contract.isToken) ...[
                           const SizedBox(width: 6),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
                             decoration: BoxDecoration(
-                              color: _currencyColor(contract.currency).withValues(alpha: 0.12),
+                              color: _currencyColor(
+                                contract.currency,
+                              ).withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -806,10 +594,14 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
                         Text(
                           contract.isToken
                               ? contract.currency.subtitle
-                              : formatSolUsd(contract.amountUi,
-                                      ref.watch(solUsdPriceProvider).valueOrNull,
-                                      fractionDigits: 1) ??
-                                  contract.currency.subtitle,
+                              : formatSolUsd(
+                                      contract.amountUi,
+                                      ref
+                                          .watch(solUsdPriceProvider)
+                                          .valueOrNull,
+                                      fractionDigits: 1,
+                                    ) ??
+                                    contract.currency.subtitle,
                           style: GoogleFonts.jetBrainsMono(
                             fontSize: 10.5,
                             color: AppColors.onSurfaceVariant,
@@ -835,7 +627,8 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
                               ? Icons.schedule_rounded
                               : Icons.calendar_today_rounded,
                           size: 14,
-                          color: contract.deadline != null &&
+                          color:
+                              contract.deadline != null &&
                                   DateTime.now().isAfter(contract.deadline!) &&
                                   contract.status != ContractStatus.completed &&
                                   contract.status != ContractStatus.cancelled
@@ -846,17 +639,22 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
                         Text(
                           contract.deadline != null
                               ? (contract.status == ContractStatus.completed ||
-                                      contract.status == ContractStatus.cancelled
-                                  ? 'Deadline: ${_formatDate(contract.deadline!)}'
-                                  : DateTime.now().isAfter(contract.deadline!)
-                                      ? 'Due: ${_formatDate(contract.deadline!)} (Overdue)'
-                                      : 'Due: ${_formatDate(contract.deadline!)} (${contract.deadline!.difference(DateTime.now()).inDays}d left)')
+                                        contract.status ==
+                                            ContractStatus.cancelled
+                                    ? 'Deadline: ${_formatDate(contract.deadline!)}'
+                                    : DateTime.now().isAfter(contract.deadline!)
+                                    ? 'Due: ${_formatDate(contract.deadline!)} (Overdue)'
+                                    : 'Due: ${_formatDate(contract.deadline!)} (${contract.deadline!.difference(DateTime.now()).inDays}d left)')
                               : 'Created: ${_formatDate(contract.createdAt)} • Flexible',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 11.5,
-                            color: contract.deadline != null &&
-                                    DateTime.now().isAfter(contract.deadline!) &&
-                                    contract.status != ContractStatus.completed &&
+                            color:
+                                contract.deadline != null &&
+                                    DateTime.now().isAfter(
+                                      contract.deadline!,
+                                    ) &&
+                                    contract.status !=
+                                        ContractStatus.completed &&
                                     contract.status != ContractStatus.cancelled
                                 ? AppColors.warning
                                 : AppColors.onSurfaceVariant,
@@ -971,9 +769,57 @@ class _ContractsListScreenState extends ConsumerState<ContractsListScreen> {
 
   /// Compact figure for the summary card: "1.2k" above 1000, else up to two
   /// decimals with trailing zeros trimmed.
-  String _compactAmount(double value) {
-    if (value >= 1000) return '${(value / 1000).toStringAsFixed(1)}k';
-    final fixed = value.toStringAsFixed(2);
-    return fixed.replaceAll(RegExp(r'\.?0+$'), '');
-  }
+}
+
+class _NewContractScreen extends StatefulWidget {
+  const _NewContractScreen();
+
+  @override
+  State<_NewContractScreen> createState() => _NewContractScreenState();
+}
+
+class _NewContractScreenState extends State<_NewContractScreen> {
+  bool _stellar = true;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('New contract')),
+    body: ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text('Payment network', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        const Text('Choose where this contract will hold and release payment.'),
+        const SizedBox(height: 16),
+        for (final (stellar, label, description) in [
+          (true, 'Stellar Testnet', 'USDC · Varial'),
+          (false, 'Solana Devnet', 'SOL, USDC, SKR · Mobile Wallet Adapter'),
+        ])
+          Card(
+            child: ListTile(
+              selected: _stellar == stellar,
+              title: Text(label),
+              subtitle: Text(description),
+              trailing: Icon(
+                _stellar == stellar
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_off,
+              ),
+              onTap: () => setState(() => _stellar = stellar),
+            ),
+          ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pushReplacement(
+            MaterialPageRoute<void>(
+              builder: (_) => _stellar
+                  ? const StellarJobCreateScreen()
+                  : const CreateContractScreen(),
+            ),
+          ),
+          child: const Text('Continue'),
+        ),
+      ],
+    ),
+  );
 }

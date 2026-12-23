@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/database/app_database.dart';
+import '../stellar_ui.dart';
+import '../settings/stellar_receipt_screen.dart';
 import '../../core/stellar/stellar_job.dart';
 import '../../core/stellar/stellar_job_agreement.dart';
 import '../../core/stellar/stellar_job_flow.dart';
@@ -11,6 +13,7 @@ import '../../core/stellar/stellar_mobile_api.dart';
 import '../../core/stellar/stellar_signing_request.dart';
 import '../../core/stellar/stellar_usdc_readiness.dart';
 import '../../core/stellar/stellar_wallet.dart';
+import '../stellar_pairing_help.dart';
 
 String _message(Object error) => switch (error) {
   StellarApiException(:final message) ||
@@ -132,13 +135,16 @@ class _StellarJobCreateScreenState
   Widget build(BuildContext context) {
     final wallet = ref.watch(stellarWalletProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('New Stellar contract')),
+      appBar: const StellarHeader('New job'),
       body: ListenableBuilder(
         listenable: wallet,
         builder: (context, _) => ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text('Stellar Testnet · Circle USDC'),
+            Text(
+              'Payment details',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 16),
             if (wallet.address case final address?) ...[
               const Text('Client wallet'),
@@ -148,9 +154,23 @@ class _StellarJobCreateScreenState
             TextField(
               controller: _worker,
               enabled: !_busy,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Worker’s Stellar address',
-                border: OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: 'Paste address',
+                  icon: const Icon(Icons.content_paste),
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          final value = await Clipboard.getData(
+                            Clipboard.kTextPlain,
+                          );
+                          if (mounted && !_busy && value?.text != null) {
+                            _worker.text = value!.text!.trim();
+                          }
+                        },
+                ),
+                border: const OutlineInputBorder(),
               ),
               autocorrect: false,
               enableSuggestions: false,
@@ -161,11 +181,17 @@ class _StellarJobCreateScreenState
               enabled: !_busy,
               decoration: const InputDecoration(
                 labelText: 'USDC amount',
+                suffixText: 'USDC',
                 border: OutlineInputBorder(),
               ),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Job agreement',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 16),
             TextField(
@@ -194,28 +220,56 @@ class _StellarJobCreateScreenState
             TextField(
               controller: _dueDate,
               enabled: !_busy,
-              keyboardType: TextInputType.datetime,
-              decoration: const InputDecoration(
+              readOnly: true,
+              onTap: () async {
+                final now = DateTime.now().toUtc();
+                final date = await showDatePicker(
+                  context: context,
+                  firstDate: DateTime(now.year, now.month, now.day),
+                  lastDate: DateTime(now.year + 100),
+                  initialDate:
+                      DateTime.tryParse(_dueDate.text) ??
+                      DateTime(now.year, now.month, now.day),
+                );
+                if (mounted && date != null) {
+                  setState(
+                    () =>
+                        _dueDate.text = date.toIso8601String().substring(0, 10),
+                  );
+                }
+              },
+              decoration: InputDecoration(
+                suffixIcon: _dueDate.text.isEmpty
+                    ? const Icon(Icons.calendar_today_outlined)
+                    : IconButton(
+                        tooltip: 'Clear date',
+                        onPressed: _busy
+                            ? null
+                            : () => setState(_dueDate.clear),
+                        icon: const Icon(Icons.close),
+                      ),
                 labelText: 'Due date in UTC (optional)',
                 hintText: 'YYYY-MM-DD',
                 helperText: 'Due by the end of this date in UTC.',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 16),
             const Text(
-              'These terms are shared privately with the worker and cannot be edited after saving.',
+              'Saving locks the terms and shares them with the worker. You’ll fund the escrow separately after the worker accepts.',
             ),
             const SizedBox(height: 16),
-            FilledButton(
+            ElevatedButton(
               onPressed: _busy || wallet.busy ? null : () => _create(wallet),
               child: Text(
-                wallet.address == null
-                    ? 'Connect Varial'
-                    : 'Check wallets and continue',
+                wallet.address == null ? 'Connect Varial' : 'Save agreement',
               ),
             ),
-            _StellarJobFeedback(busy: _busy, error: _error),
+            _StellarJobFeedback(
+              busy: _busy,
+              error: _error,
+              pairingUri: wallet.pairingUri,
+            ),
           ],
         ),
       ),
@@ -224,7 +278,14 @@ class _StellarJobCreateScreenState
 }
 
 class StellarJobsScreen extends ConsumerStatefulWidget {
-  const StellarJobsScreen({super.key, this.inviteReference});
+  const StellarJobsScreen({
+    super.key,
+    this.inviteReference,
+    this.onWallet,
+    this.receipts = false,
+  });
+  final VoidCallback? onWallet;
+  final bool receipts;
 
   final String? inviteReference;
 
@@ -282,13 +343,12 @@ class _StellarJobsScreenState extends ConsumerState<StellarJobsScreen> {
       _error = null;
     });
     try {
+      final reference = stellarInviteReference(_escrow.text);
       if (wallet.address == null) {
         await wallet.connect();
-        if (wallet.address == null) return;
+        if (wallet.address == null || !mounted) return;
       }
-      final id = await ref
-          .read(stellarJobFlowProvider)
-          .openEscrow(_escrow.text);
+      final id = await ref.read(stellarJobFlowProvider).openEscrow(reference);
       if (mounted) _showJob(id);
     } catch (error) {
       if (mounted) setState(() => _error = _message(error));
@@ -304,76 +364,317 @@ class _StellarJobsScreenState extends ConsumerState<StellarJobsScreen> {
   @override
   Widget build(BuildContext context) {
     final wallet = ref.watch(stellarWalletProvider);
-    final jobs = ref.watch(stellarJobsProvider);
+    final invite = widget.inviteReference != null;
+    final receipts = widget.receipts;
+    final endpoint = StellarReceiptScreen.configuredEndpoint;
     return Scaffold(
-      appBar: AppBar(title: const Text('Stellar jobs')),
+      appBar: StellarHeader(
+        invite
+            ? 'Invitation'
+            : receipts
+            ? 'Receipts'
+            : 'ClockIn',
+      ),
       body: ListenableBuilder(
         listenable: wallet,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextField(
-              controller: _escrow,
-              enabled: !_busy,
-              decoration: const InputDecoration(
-                labelText: 'Job reference or escrow address',
-                border: OutlineInputBorder(),
-              ),
-              autocorrect: false,
-              enableSuggestions: false,
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: _busy || wallet.busy ? null : () => _open(wallet),
-              child: Text(
-                wallet.address == null
-                    ? 'Connect Varial'
-                    : 'Open shared escrow',
-              ),
-            ),
-            if (widget.inviteReference == null) ...[
-              TextButton(
-                onPressed: _busy || wallet.busy ? null : () => _restore(wallet),
-                child: Text(
-                  _restoreWallet == wallet.address && _restoreCursor != null
-                      ? 'Restore more jobs'
-                      : 'Restore jobs for this wallet',
+        builder: (context, _) {
+          final address = wallet.address;
+          final busy = _busy || wallet.busy;
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            children: [
+              if (!invite && address == null)
+                StellarPanel(
+                  title: receipts ? 'Payment receipts' : 'Work with USDC',
+                  description: receipts
+                      ? 'Connect the wallet you used for a job to see verified payouts and fees.'
+                      : 'Hire a worker or get paid through escrow. Use test funds only. Switch Varial to Testnet before connecting.',
+                  action: FilledButton.icon(
+                    onPressed: busy ? null : () => _connect(wallet),
+                    icon: const Icon(Icons.account_balance_wallet_outlined),
+                    label: const Text('Connect Varial'),
+                  ),
+                )
+              else if (!invite && address != null)
+                Consumer(
+                  builder: (context, ref, _) {
+                    final jobs = ref.watch(stellarJobsProvider);
+                    final total = escrowTotal(jobs.valueOrNull ?? [], address);
+                    return StellarPanel(
+                      title: receipts
+                          ? 'Verified payouts'
+                          : jobs.hasValue
+                          ? '${formatStellarUsdc(total)} USDC'
+                          : 'Your jobs',
+                      description: receipts
+                          ? 'Varial  ·  ${shortAddress(address)}'
+                          : 'In escrow · Saved jobs for ${shortAddress(address)}',
+                      action: receipts
+                          ? null
+                          : FilledButton.icon(
+                              onPressed: busy ? null : () => _newJob(context),
+                              icon: const Icon(Icons.add),
+                              label: const Text('New job'),
+                            ),
+                    );
+                  },
                 ),
-              ),
-              if (_restoreWallet == wallet.address && _restoreMessage != null)
-                Text(_restoreMessage!),
-            ],
-            _StellarJobFeedback(busy: _busy, error: _error),
-            const SizedBox(height: 16),
-            jobs.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, _) => const Text('Could not load saved Stellar jobs.'),
-              data: (records) => records.isEmpty
-                  ? const Text('No Stellar jobs on this device.')
-                  : Column(
-                      children: [
-                        for (final job in records)
-                          ListTile(
-                            title: Text(
-                              '${formatStellarUsdc(job.amountUnits)} USDC',
-                            ),
-                            subtitle: Text(
-                              job.pendingHash == null
-                                  ? job.stage.label
-                                  : 'Transaction pending',
-                            ),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _showJob(job.id),
-                          ),
-                      ],
+              if (receipts && endpoint != null)
+                TextButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => StellarReceiptScreen(endpoint: endpoint),
                     ),
-            ),
-          ],
-        ),
+                  ),
+                  child: const Text('Verify a receipt'),
+                ),
+              if (!receipts && wallet.pairingUri == null) ...[
+                if (!invite &&
+                    address == null &&
+                    wallet.pairingUri == null) ...[
+                  const SizedBox(height: 20),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.work_outline_rounded),
+                      title: const Text('Hire a worker'),
+                      subtitle: const Text('Set the terms and USDC amount'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: busy ? null : () => _newJob(context),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                if (invite) ...[
+                  Text(
+                    'Review a shared job',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Use the Stellar Testnet wallet the client invited. Opening the job does not accept the terms.',
+                  ),
+                  const SizedBox(height: 20),
+                  ..._inviteFields(wallet, busy),
+                ] else
+                  Card(
+                    child: ExpansionTile(
+                      shape: const Border(),
+                      leading: const Icon(Icons.mail_outline_rounded),
+                      title: const Text('Open invitation'),
+                      subtitle: const Text('Join a job as a worker'),
+                      childrenPadding: const EdgeInsets.all(16),
+                      children: _inviteFields(wallet, busy),
+                    ),
+                  ),
+              ],
+              _StellarJobFeedback(
+                busy: busy,
+                error: _error,
+                pairingUri: wallet.pairingUri,
+              ),
+              if (!invite && address != null) ...[
+                const SizedBox(height: 20),
+                Text(
+                  receipts ? 'Payment history' : 'Saved on this device',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                _WalletJobs(
+                  address: address,
+                  receipts: receipts,
+                  onOpen: _showJob,
+                ),
+                TextButton.icon(
+                  onPressed: busy ? null : () => _restore(wallet),
+                  icon: const Icon(Icons.sync),
+                  label: Text(
+                    _restoreWallet == address && _restoreCursor != null
+                        ? 'Restore more jobs'
+                        : 'Restore jobs from wallet',
+                  ),
+                ),
+                if (_restoreWallet == address && _restoreMessage != null)
+                  Text(_restoreMessage!),
+              ],
+              if (!invite && address == null && widget.onWallet != null)
+                TextButton(
+                  onPressed: widget.onWallet,
+                  child: const Text('How to set up Varial'),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
+
+  void _newJob(BuildContext context) => Navigator.push(
+    context,
+    MaterialPageRoute<void>(builder: (_) => const StellarJobCreateScreen()),
+  );
+
+  Future<void> _connect(StellarWallet wallet) async {
+    setState(() => _error = null);
+    try {
+      await wallet.connect();
+    } catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    }
+  }
+
+  List<Widget> _inviteFields(StellarWallet wallet, bool busy) => [
+    TextField(
+      controller: _escrow,
+      enabled: !busy,
+      decoration: const InputDecoration(
+        labelText: 'Invitation link or job ID',
+        helperText: 'You can also paste an escrow address.',
+        helperMaxLines: 2,
+      ),
+      autocorrect: false,
+      enableSuggestions: false,
+    ),
+    const SizedBox(height: 12),
+    ElevatedButton(
+      onPressed: busy ? null : () => _open(wallet),
+      child: Text(wallet.address == null ? 'Connect and open job' : 'Open job'),
+    ),
+  ];
 }
+
+String stellarInviteReference(String input) {
+  final value = input.trim();
+  if (isStellarJobId(value) || isStellarContractId(value)) return value;
+  final uri = Uri.tryParse(value);
+  final origin = StellarMobileApi.configuredOrigin;
+  if (uri != null &&
+      !uri.hasQuery &&
+      !uri.hasFragment &&
+      uri.userInfo.isEmpty) {
+    final parts = uri.pathSegments;
+    final web =
+        origin != null &&
+        uri.scheme == origin.scheme &&
+        uri.authority == origin.authority &&
+        parts.length == 2 &&
+        parts.first == 'invite';
+    final native =
+        uri.scheme == 'clockin-stellar' &&
+        uri.authority == 'invite' &&
+        parts.length == 1;
+    if ((web || native) && isStellarJobId(parts.last)) return parts.last;
+  }
+  throw const FormatException(
+    'Paste a ClockIn invitation, job ID or Stellar escrow address.',
+  );
+}
+
+BigInt escrowTotal(Iterable<StellarJobRecord> records, String address) =>
+    records
+        .where(
+          (job) =>
+              _belongsTo(job, address) &&
+              const {
+                StellarJobStage.funded,
+                StellarJobStage.delivered,
+                StellarJobStage.approved,
+              }.contains(job.stage),
+        )
+        .fold<BigInt>(BigInt.zero, (total, job) => total + job.amountUnits);
+
+bool _belongsTo(StellarJobRecord job, String address) =>
+    job.network == stellarTestnet &&
+    job.asset == stellarUsdc &&
+    job.issuer == stellarUsdcIssuer &&
+    (job.client == address || job.worker == address);
+
+class _WalletJobs extends ConsumerWidget {
+  const _WalletJobs({
+    required this.address,
+    required this.receipts,
+    required this.onOpen,
+  });
+  final String address;
+  final bool receipts;
+  final ValueChanged<String> onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ref
+      .watch(stellarJobsProvider)
+      .when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (_, _) => const Text('Could not load saved jobs.'),
+        data: (records) {
+          final jobs = records.where(
+            (job) =>
+                _belongsTo(job, address) && (!receipts || _hasReceipt(job)),
+          );
+          if (jobs.isEmpty) {
+            return Text(
+              receipts
+                  ? 'Verified payments will appear here after release.'
+                  : 'No saved jobs for this wallet. Create a job, open an invitation or restore previous jobs.',
+            );
+          }
+          return Column(
+            children: [
+              for (final job in jobs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Card(
+                    child: ListTile(
+                      leading: Icon(
+                        receipts
+                            ? Icons.verified_outlined
+                            : job.client == address
+                            ? Icons.north_east
+                            : Icons.south_west,
+                      ),
+                      title: Text(
+                        '${formatStellarUsdc(receipts ? job.payoutUnits! : job.amountUnits)} USDC',
+                      ),
+                      subtitle: Text(
+                        '${job.client == address ? "Client" : "Worker"} · ${job.pendingHash == null ? job.stage.label : "Pending"}\n${job.id.substring(0, 16)}',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => receipts
+                          ? Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => Scaffold(
+                                  appBar: const StellarHeader('Receipt'),
+                                  body: ListView(
+                                    padding: const EdgeInsets.all(16),
+                                    children: [
+                                      _StellarPayoutReceipt(job: job),
+                                      const SizedBox(height: 16),
+                                      const Text('Worker address'),
+                                      SelectableText(job.worker),
+                                      const SizedBox(height: 16),
+                                      const Text('Escrow address'),
+                                      SelectableText(job.escrowAddress!),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            )
+                          : onOpen(job.id),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      );
+}
+
+bool _hasReceipt(StellarJobRecord job) =>
+    job.stage == StellarJobStage.paid &&
+    job.payoutUnits != null &&
+    job.releaseHash != null &&
+    job.escrowAddress != null;
 
 class StellarJobScreen extends ConsumerStatefulWidget {
   const StellarJobScreen({super.key, required this.id});
@@ -407,7 +708,7 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
     final wallet = ref.watch(stellarWalletProvider);
     final job = ref.watch(stellarJobProvider(widget.id));
     return Scaffold(
-      appBar: AppBar(title: const Text('Stellar contract')),
+      appBar: const StellarHeader('Job details'),
       body: ListenableBuilder(
         listenable: wallet,
         builder: (context, _) => job.when(
@@ -416,7 +717,10 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
               const Center(child: Text('Could not load this Stellar job.')),
           data: (record) => record == null
               ? const Center(child: Text('This Stellar job is unavailable.'))
-              : _details(record, wallet),
+              : Consumer(
+                  builder: (context, detailRef, _) =>
+                      _details(record, wallet, detailRef),
+                ),
         ),
       ),
     );
@@ -430,6 +734,7 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
     return await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
+            scrollable: true,
             title: const Text('Review Stellar Testnet funding'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -465,7 +770,11 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         false;
   }
 
-  Widget _details(StellarJobRecord job, StellarWallet wallet) {
+  Widget _details(
+    StellarJobRecord job,
+    StellarWallet wallet,
+    WidgetRef detailRef,
+  ) {
     final action = StellarJobAction.forStage(job.stage);
     final member =
         wallet.address != null &&
@@ -475,33 +784,39 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
         (action?.workerSigns == true ? job.worker : job.client);
     final busy = _busy || wallet.busy;
     final agreement = member
-        ? ref.watch(
+        ? detailRef.watch(
             stellarAgreementProvider((id: job.id, wallet: wallet.address!)),
           )
         : null;
+    // Legacy drafts have no agreement. Only a completed lookup can establish that.
     final canFund =
-        agreement?.hasValue == true &&
-        (agreement?.value?.acceptanceRequired != true ||
-            agreement?.value?.acceptedAt != null);
+        agreement is AsyncData<StellarJobAgreement?> &&
+        !agreement.isLoading &&
+        !agreement.hasError &&
+        (agreement.value?.acceptanceRequired != true ||
+            agreement.value?.acceptedAt != null);
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('Stellar Testnet'),
-        Text(
-          '${formatStellarUsdc(job.amountUnits)} USDC',
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
         Semantics(
           liveRegion: true,
-          child: Text(
-            job.pendingHash == null ? job.stage.label : 'Transaction pending',
+          child: StellarPanel(
+            title: '${formatStellarUsdc(job.amountUnits)} USDC',
+            description: [
+              if (member) wallet.address == job.client ? 'Client' : 'Worker',
+              if (job.pendingHash != null)
+                'Transaction pending'
+              else if (job.stage == StellarJobStage.created)
+                'Escrow created · Not funded'
+              else if (job.stage == StellarJobStage.draft)
+                'Agreement · Not funded'
+              else
+                job.stage.label,
+            ].join(' · '),
           ),
         ),
         const SizedBox(height: 16),
-        const Text('Job reference'),
-        SelectableText(job.id),
-        const SizedBox(height: 12),
         _StellarAgreementCard(
           job: job,
           wallet: wallet.address,
@@ -516,51 +831,126 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
           }),
         ),
         const SizedBox(height: 16),
-        const Text('Client wallet'),
-        SelectableText(job.client),
-        const SizedBox(height: 12),
-        const Text('Worker wallet'),
-        SelectableText(job.worker),
         if (member &&
+            job.pendingHash == null &&
+            action != null &&
+            !(job.stage == StellarJobStage.draft &&
+                agreement?.valueOrNull == null))
+          _EscrowStep(job: job, action: action, signer: signer, ready: canFund),
+        if (member &&
+            (job.stage == StellarJobStage.draft ||
+                job.stage == StellarJobStage.created) &&
             wallet.address == job.client &&
-            agreement?.value != null &&
+            agreement?.valueOrNull != null &&
             StellarMobileApi.configuredOrigin != null)
-          OutlinedButton.icon(
-            onPressed: () async {
-              final link = StellarMobileApi.configuredOrigin!.replace(
-                path: '/invite/${job.id}',
-              );
-              await Clipboard.setData(ClipboardData(text: link.toString()));
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Worker invitation copied.')),
-                );
-              }
-            },
-            icon: const Icon(Icons.link),
-            label: const Text('Copy worker invitation'),
-          ),
-        if (job.escrowAddress case final escrow?) ...[
-          const SizedBox(height: 12),
-          const Text('Escrow address'),
-          SelectableText(escrow),
-          OutlinedButton.icon(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: escrow));
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Escrow address copied.')),
-              );
-            },
-            icon: const Icon(Icons.copy_rounded),
-            label: const Text('Copy escrow address'),
-          ),
+          _InvitationActions(id: job.id),
+        if (_hasReceipt(job)) _StellarPayoutReceipt(job: job),
+        const SizedBox(height: 16),
+        if (!member)
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () => _run(() async {
+                    if (wallet.address != null) await wallet.disconnect();
+                    await wallet.connect();
+                  }),
+            child: Text(
+              wallet.address == null
+                  ? 'Connect Varial'
+                  : 'Switch Stellar wallet',
+            ),
+          )
+        else ...[
+          if (job.pendingHash == null &&
+              action != null &&
+              signer &&
+              ((action != StellarJobAction.fund &&
+                      action != StellarJobAction.create) ||
+                  canFund))
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () => _run(
+                      () => ref
+                          .read(stellarJobFlowProvider)
+                          .act(
+                            job.id,
+                            action,
+                            confirmFee: action == StellarJobAction.fund
+                                ? (fee) => _confirmPayment(job, fee)
+                                : null,
+                          ),
+                    ),
+              child: Text(action.label),
+            ),
+          if (job.stage == StellarJobStage.draft && job.pendingHash == null)
+            TextButton.icon(
+              onPressed: busy
+                  ? null
+                  : () => ref.invalidate(
+                      stellarAgreementProvider((
+                        id: job.id,
+                        wallet: wallet.address!,
+                      )),
+                    ),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Refresh agreement'),
+            ),
+          if (job.pendingHash != null || job.stage != StellarJobStage.draft)
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => _run(() async {
+                      ref.invalidate(
+                        stellarAgreementProvider((
+                          id: job.id,
+                          wallet: wallet.address!,
+                        )),
+                      );
+                      await ref
+                          .read(stellarJobFlowProvider)
+                          .refresh(job.id, retrySigned: true);
+                    }),
+              child: const Text('Check status'),
+            ),
         ],
-        if (job.stage == StellarJobStage.paid &&
-            job.payoutUnits != null &&
-            job.releaseHash != null &&
-            job.escrowAddress != null)
-          _StellarPayoutReceipt(job: job),
+        _StellarJobFeedback(
+          busy: _busy,
+          error: _error,
+          pairingUri: wallet.pairingUri,
+        ),
+        const SizedBox(height: 12),
+        ExpansionTile(
+          title: const Text('Wallets and job reference'),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          childrenPadding: const EdgeInsets.all(16),
+          children: [
+            const Text('Job reference'),
+            SelectableText(job.id),
+            const SizedBox(height: 12),
+            const Text('Client wallet'),
+            SelectableText(job.client),
+            const SizedBox(height: 12),
+            const Text('Worker wallet'),
+            SelectableText(job.worker),
+            if (job.escrowAddress case final escrow?) ...[
+              const SizedBox(height: 12),
+              const Text('Escrow address'),
+              SelectableText(escrow),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: escrow));
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Escrow address copied.')),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded),
+                label: const Text('Copy escrow address'),
+              ),
+            ],
+          ],
+        ),
         if (job.createHash != null || job.pendingHash != null)
           ExpansionTile(
             title: const Text('Transaction history'),
@@ -581,61 +971,6 @@ class _StellarJobScreenState extends ConsumerState<StellarJobScreen> {
                   ),
             ],
           ),
-        const SizedBox(height: 16),
-        if (!member)
-          FilledButton(
-            onPressed: busy
-                ? null
-                : () => _run(() async {
-                    if (wallet.address != null) await wallet.disconnect();
-                    await wallet.connect();
-                  }),
-            child: Text(
-              wallet.address == null
-                  ? 'Connect Varial'
-                  : 'Switch Stellar wallet',
-            ),
-          )
-        else ...[
-          if (job.pendingHash == null &&
-              action != null &&
-              signer &&
-              (action != StellarJobAction.fund || canFund))
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () => _run(
-                      () => ref
-                          .read(stellarJobFlowProvider)
-                          .act(
-                            job.id,
-                            action,
-                            confirmFee: action == StellarJobAction.fund
-                                ? (fee) => _confirmPayment(job, fee)
-                                : null,
-                          ),
-                    ),
-              child: Text(action.label),
-            ),
-          if (job.pendingHash != null || job.stage != StellarJobStage.draft)
-            OutlinedButton(
-              onPressed: busy
-                  ? null
-                  : () => _run(() async {
-                      ref.invalidate(
-                        stellarAgreementProvider((
-                          id: job.id,
-                          wallet: wallet.address!,
-                        )),
-                      );
-                      await ref
-                          .read(stellarJobFlowProvider)
-                          .refresh(job.id, retrySigned: true);
-                    }),
-              child: const Text('Check status'),
-            ),
-        ],
-        _StellarJobFeedback(busy: _busy, error: _error),
       ],
     );
   }
@@ -757,11 +1092,31 @@ class _StellarPayoutReceipt extends StatelessWidget {
               'Verified payout',
               style: Theme.of(context).textTheme.titleMedium,
             ),
+            const SizedBox(height: 12),
+            StellarPanel(
+              title: '${formatStellarUsdc(received)} USDC',
+              description:
+                  'Paid to ${shortAddress(job.worker)} · Verified on Stellar Testnet',
+            ),
+            const SizedBox(height: 14),
+            Text('Funded ${formatStellarUsdc(job.amountUnits)} USDC'),
             Text('Worker received ${formatStellarUsdc(received)} USDC'),
             Text('Protocol fee ${formatStellarUsdc(fee)} USDC'),
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: job.releaseHash!));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Transaction ID copied.')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy),
+              label: Text(shortAddress(job.releaseHash!)),
+            ),
             TextButton(
               onPressed: () => _openTransaction(context, job.releaseHash!),
-              child: const Text('View Stellar transaction'),
+              child: const Text('View on Stellar Expert'),
             ),
             TextButton.icon(
               icon: const Icon(Icons.share_outlined),
@@ -795,20 +1150,131 @@ class _StellarPayoutReceipt extends StatelessWidget {
 }
 
 class _StellarJobFeedback extends StatelessWidget {
-  const _StellarJobFeedback({required this.busy, required this.error});
+  const _StellarJobFeedback({
+    required this.busy,
+    required this.error,
+    required this.pairingUri,
+  });
 
   final bool busy;
   final String? error;
+  final Uri? pairingUri;
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       if (busy) const LinearProgressIndicator(),
+      if (pairingUri case final uri?) StellarPairingHelp(uri: uri),
       if (error case final message?) ...[
         const SizedBox(height: 8),
         Semantics(liveRegion: true, child: Text(message)),
       ],
     ],
   );
+}
+
+class _InvitationActions extends StatelessWidget {
+  const _InvitationActions({required this.id});
+  final String id;
+  @override
+  Widget build(BuildContext context) {
+    final link = StellarMobileApi.configuredOrigin!
+        .replace(path: '/invite/$id')
+        .toString();
+    return Wrap(
+      spacing: 8,
+      children: [
+        OutlinedButton.icon(
+          onPressed: () async {
+            try {
+              await _androidShare.invokeMethod<void>('shareText', link);
+            } on PlatformException {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Could not share. Copy the invitation instead.',
+                    ),
+                  ),
+                );
+              }
+            }
+          },
+          icon: const Icon(Icons.share_outlined),
+          label: const Text('Share invite'),
+        ),
+        TextButton.icon(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: link));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Worker invitation copied.')),
+              );
+            }
+          },
+          icon: const Icon(Icons.link),
+          label: const Text('Copy worker invitation'),
+        ),
+      ],
+    );
+  }
+}
+
+class _EscrowStep extends StatelessWidget {
+  const _EscrowStep({
+    required this.job,
+    required this.action,
+    required this.signer,
+    required this.ready,
+  });
+  final StellarJobRecord job;
+  final StellarJobAction action;
+  final bool signer;
+  final bool ready;
+  @override
+  Widget build(BuildContext context) {
+    final fee = job.amountUnits * BigInt.from(30) ~/ BigInt.from(10000);
+    final message = switch (action) {
+      StellarJobAction.create || StellarJobAction.fund when !ready =>
+        'Confirm the agreement before funding. Wait for funds before starting work.',
+      StellarJobAction.create =>
+        'Step 1 of 2 · The client creates the escrow, then signs again to fund it in Varial.',
+      StellarJobAction.fund =>
+        'Step 2 of 2 · The client funds the escrow in Varial. Network fees are separate in XLM.',
+      StellarJobAction.deliver =>
+        signer
+            ? 'Funds are in escrow. Mark the work ready after you deliver it.'
+            : 'Funds are in escrow. Waiting for delivery.',
+      StellarJobAction.approve =>
+        'Step 1 of 2 · The client reviews and approves the delivery before releasing payment.',
+      StellarJobAction.release =>
+        'Step 2 of 2 · Delivery approved. Funds are still held. Release is final.',
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Trustless Work · Soroban',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(message),
+            const SizedBox(height: 12),
+            Text('Worker · ${shortAddress(job.worker)}'),
+            Text('Client · ${shortAddress(job.client)}'),
+            const Divider(height: 24),
+            Text('Estimated fee · ${formatStellarUsdc(fee)} USDC'),
+            Text(
+              'Expected payout · ${formatStellarUsdc(job.amountUnits - fee)} USDC',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

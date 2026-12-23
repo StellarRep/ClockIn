@@ -2,7 +2,7 @@
 
 > **Freelance work agreements and escrow on Android.**
 
-ClockIn is an open-source Android app for freelancers and clients to agree on work, hold payment in escrow, and settle when the work is approved. The **Solana Devnet** workflow supports SOL, USDC, and test $SKR, with encrypted contract chat and deliverables and on-chain worker ratings. Configured Android builds also offer **Stellar Testnet USDC** through Trustless Work’s Soroban escrow.
+ClockIn is an open-source Android app for freelancers and clients to agree on work, hold payment in escrow, and settle when the work is approved. Stellar Testnet and Solana Devnet contracts share the **Contracts** tab. On configured Android builds, new contracts default to Stellar Testnet USDC through Trustless Work’s Soroban escrow. Choose Solana Devnet for SOL, USDC and test $SKR contracts.
 
 [Solana Mobile hackathon demo](https://youtu.be/23zOQ4CJjik) · [Android hackathon APK](https://github.com/adewuyito/ClockIn/releases/latest) · [Solana verification](docs/VERIFICATION.md) · [Contributing](CONTRIBUTING.md)
 
@@ -29,7 +29,7 @@ jobs from the API after reinstalling.
      --dart-define=CLOCKIN_WALLETCONNECT_PROJECT_ID=YOUR_PROJECT_ID
    ```
 
-4. Open **Contracts → New Contract → Pay with Stellar USDC**. Save the
+4. Open **Contracts → New Contract**, keep **Stellar Testnet** selected, then tap **Continue** and connect Varial. Save the
    agreement and share the worker invite. Open the invite with the assigned
    wallet, accept the agreement, then follow the [two-wallet checklist](docs/STELLAR_ANDROID_TESTNET.md).
 
@@ -40,11 +40,13 @@ and [#10](https://github.com/StellarRep/ClockIn/issues/10).
 
 ## Stellar escrow in ClockIn
 
-The client selects **Pay with Stellar USDC** in New Contract, checks both wallets, and signs escrow creation and funding in Varial. The worker opens the shared escrow in ClockIn and marks delivery ready. The client approves and releases it. The job displays a payout receipt after the Stellar payment is verified. [Android Testnet setup and device walkthrough](docs/STELLAR_ANDROID_TESTNET.md)
+Use **Contracts** to see both networks, filter the list, or open a Stellar invitation. Each contract stays on its original network. In **Settings**, open **Stellar wallet** to manage Varial or **Solana wallet** to manage a Solana connection. To recover Stellar jobs on another device, connect the same wallet and tap **Restore Stellar contracts**. Open a paid contract to see its verified receipt. Android builds lacking the Stellar API or WalletConnect configuration offer Solana contracts.
+
+The client selects **New job**, checks both wallets, and signs escrow creation and funding in Varial. The worker opens the shared escrow in ClockIn and marks delivery ready. The client approves and releases it. The job displays a payout receipt after the Stellar payment is verified. [Android Testnet setup and device walkthrough](docs/STELLAR_ANDROID_TESTNET.md)
 
 ---
 
-## What works today, and what does not
+## Solana build features
 
 The features in this table run on **Solana Devnet**. The full list, with where to check each item, is in [`docs/STATUS.md`](docs/STATUS.md).
 

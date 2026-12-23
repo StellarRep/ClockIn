@@ -102,55 +102,11 @@ class StellarUsdcReadinessService {
     }
 
     final (client, worker) = await (
-      _checkAccount(clientAddress.trim(), (account, trustline) async {
-        final issues = _trustlineIssues(trustline);
-        BigInt? spendableUsdc;
-        if (issues.isEmpty && trustline != null) {
-          spendableUsdc = _availableBalance(trustline);
-          if (spendableUsdc < fundingUsdcUnits) {
-            issues.add(StellarReadinessIssue.insufficientUsdc);
-          }
-        }
-
-        final ledger = await _latestLedger();
-        final baseReserve = _positiveLedgerValue(
-          ledger,
-          'base_reserve_in_stroops',
-        );
-        final baseFee = _positiveLedgerValue(ledger, 'base_fee_in_stroops');
-        final fee = clientFeeStroops != null && clientFeeStroops > baseFee
-            ? clientFeeStroops
-            : baseFee;
-        final reserveCount =
-            2 +
-            _count(account, 'subentry_count') +
-            _count(account, 'num_sponsoring') -
-            _count(account, 'num_sponsored');
-        if (reserveCount < 0) {
-          throw const FormatException('Invalid reserve count.');
-        }
-        final native = _balance(
-          account,
-          (balance) => balance['asset_type'] == 'native',
-        );
-        if (native == null) {
-          throw const FormatException('Native balance is missing.');
-        }
-        final spendableXlm = _nonNegative(
-          _amount(native['balance']) -
-              _amount(native['selling_liabilities']) -
-              baseReserve * BigInt.from(reserveCount),
-        );
-        if (spendableXlm < fee) {
-          issues.add(StellarReadinessIssue.insufficientXlm);
-        }
-        return StellarAccountReadiness(
-          issues,
-          spendableUsdcUnits: spendableUsdc,
-          spendableXlmStroops: spendableXlm,
-          checkedFeeStroops: fee,
-        );
-      }),
+      walletSnapshot(
+        clientAddress,
+        fundingUsdcUnits: fundingUsdcUnits,
+        clientFeeStroops: clientFeeStroops,
+      ),
       _checkAccount(workerAddress.trim(), (_, trustline) {
         final issues = _trustlineIssues(trustline);
         if (issues.isEmpty && trustline != null) {
@@ -171,6 +127,57 @@ class StellarUsdcReadinessService {
       usedNetworkMinimumFee: clientFeeStroops == null,
     );
   }
+
+  Future<StellarAccountReadiness> walletSnapshot(
+    String clientAddress, {
+    BigInt? fundingUsdcUnits,
+    BigInt? clientFeeStroops,
+  }) => _checkAccount(clientAddress.trim(), (account, trustline) async {
+    final issues = _trustlineIssues(trustline);
+    BigInt? spendableUsdc;
+    if (issues.isEmpty && trustline != null) {
+      spendableUsdc = _availableBalance(trustline);
+      if (fundingUsdcUnits != null && spendableUsdc < fundingUsdcUnits) {
+        issues.add(StellarReadinessIssue.insufficientUsdc);
+      }
+    }
+
+    final ledger = await _latestLedger();
+    final baseReserve = _positiveLedgerValue(ledger, 'base_reserve_in_stroops');
+    final baseFee = _positiveLedgerValue(ledger, 'base_fee_in_stroops');
+    final fee = clientFeeStroops != null && clientFeeStroops > baseFee
+        ? clientFeeStroops
+        : baseFee;
+    final reserveCount =
+        2 +
+        _count(account, 'subentry_count') +
+        _count(account, 'num_sponsoring') -
+        _count(account, 'num_sponsored');
+    if (reserveCount < 0) {
+      throw const FormatException('Invalid reserve count.');
+    }
+    final native = _balance(
+      account,
+      (balance) => balance['asset_type'] == 'native',
+    );
+    if (native == null) {
+      throw const FormatException('Native balance is missing.');
+    }
+    final spendableXlm = _nonNegative(
+      _amount(native['balance']) -
+          _amount(native['selling_liabilities']) -
+          baseReserve * BigInt.from(reserveCount),
+    );
+    if (spendableXlm < fee) {
+      issues.add(StellarReadinessIssue.insufficientXlm);
+    }
+    return StellarAccountReadiness(
+      issues,
+      spendableUsdcUnits: spendableUsdc,
+      spendableXlmStroops: spendableXlm,
+      checkedFeeStroops: fee,
+    );
+  });
 
   Future<StellarAccountReadiness> _checkAccount(
     String address,

@@ -77,12 +77,12 @@ class _StellarReceiptScreenState extends State<StellarReceiptScreen> {
 
       final data = jsonDecode(response.body);
       if (data is! Map<String, dynamic>) {
-        status = 'The companion returned an invalid result.';
+        status = 'ClockIn returned an invalid result.';
       } else if (response.statusCode != 200) {
         final error = data['error'];
         status = error is String && error.length <= 300
             ? error
-            : 'The companion could not verify this receipt.';
+            : 'ClockIn could not verify this receipt.';
       } else if (data['status'] == 'verified' && reference.matches(data)) {
         verified = reference;
       } else {
@@ -95,8 +95,7 @@ class _StellarReceiptScreenState extends State<StellarReceiptScreen> {
     } on FormatException catch (error) {
       status = error.message;
     } catch (_) {
-      status =
-          'Could not reach the Stellar companion. Check its connection and try again.';
+      status = 'Could not reach ClockIn. Check its connection and try again.';
     }
 
     if (!mounted) return;
@@ -126,7 +125,7 @@ class _StellarReceiptScreenState extends State<StellarReceiptScreen> {
             maxLines: 6,
             decoration: const InputDecoration(
               labelText: 'Receipt reference',
-              hintText: 'Paste the receipt from the ClockIn companion',
+              hintText: 'Paste the receipt from ClockIn',
               alignLabelWithHint: true,
               border: OutlineInputBorder(),
             ),
@@ -202,9 +201,7 @@ class _ReceiptReference {
     try {
       data = jsonDecode(text);
     } on FormatException {
-      throw const FormatException(
-        'Paste a receipt reference from the ClockIn companion.',
-      );
+      throw const FormatException('Paste a receipt reference from ClockIn.');
     }
     if (data
         case {

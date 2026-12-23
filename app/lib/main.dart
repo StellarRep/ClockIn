@@ -66,7 +66,8 @@ class AppShell extends ConsumerStatefulWidget {
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
-  int _currentIndex = 2; // Defaults to Connect tab (index 2) when disconnected
+  int _currentIndex = 0;
+  final _visited = <int>{};
 
   static const _device = MethodChannel('com.clockin.clockin/device');
 
@@ -130,7 +131,6 @@ class _AppShellState extends ConsumerState<AppShell> {
       (_) => _listenForStellarInvites(),
     );
     final wallet = ref.read(walletStateProvider);
-    _currentIndex = wallet.isConnected ? 0 : 2;
     if (wallet.isConnected && wallet.address != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _initializeNotifications(wallet.address!);
@@ -265,15 +265,6 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     final wallet = ref.watch(walletStateProvider);
 
-    // If wallet transitions from connected to disconnected, route back to Connect tab
-    ref.listen<WalletState>(walletStateProvider, (previous, next) {
-      if (previous?.isConnected == true && !next.isConnected) {
-        setState(() {
-          _currentIndex = 2;
-        });
-      }
-    });
-
     final screens = [
       // Tab 0: Contracts (P2P Escrow)
       const ContractsListScreen(),
@@ -290,8 +281,15 @@ class _AppShellState extends ConsumerState<AppShell> {
       const SettingsScreen(),
     ];
 
+    _visited.add(_currentIndex);
     return Scaffold(
-      body: IndexedStack(index: _currentIndex, children: screens),
+      body: IndexedStack(
+        index: _currentIndex,
+        children: [
+          for (var i = 0; i < screens.length; i++)
+            _visited.contains(i) ? screens[i] : const SizedBox.shrink(),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (index) {

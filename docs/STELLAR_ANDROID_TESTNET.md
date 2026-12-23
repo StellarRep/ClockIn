@@ -80,11 +80,13 @@ flutter run \
   --dart-define=CLOCKIN_STELLAR_API_URL=https://YOUR_TESTNET_API_HOST:8443
 ```
 
-1. On the client’s phone, open **Contracts → New Contract → Pay with Stellar USDC**. Connect Varial on Testnet. Enter the worker address, proposed amount, job title, completion criteria, and optional due date in UTC. Check both wallets and save the shared agreement. Saving signs in to the API but does not sign a payment.
-2. On the client's phone, tap **Copy worker invitation** and send the link to the worker. The worker opens it in ClockIn, connects the assigned Varial Testnet wallet, reviews the terms, and taps **Accept agreement**.
-3. On the client's phone, tap **Create escrow** and sign the Stellar transaction. Once the job is **Ready to fund**, tap **Check status** if the worker's acceptance has not loaded. Tap **Fund escrow**, review the proposed fees, and sign in Varial. Wait for **Funded**. On the worker's phone, tap **Check status**, deliver the work through the agreed channel, and tap **Mark work ready**.
+On the **Contracts** tab, tap **New Contract**. Stellar Testnet is the default. Select **Solana Devnet** there to create a Solana contract. Existing contracts stay on the network where they were created. If Varial opens without a prompt, return to ClockIn and use **Open Varial** or paste the private pairing link in Varial’s scanner before the countdown ends.
+
+1. On the client’s phone, open **Contracts → New Contract → Continue** and connect Varial on Testnet. Enter the worker address, proposed amount, job title, completion criteria, and optional due date in UTC. Check both wallets and save the shared agreement. Saving signs in to the API but does not sign a payment.
+2. On the client's phone, tap **Share invite** or **Copy worker invitation** and send the link to the worker. The worker opens it in ClockIn, connects the assigned Varial Testnet wallet, reviews the terms, and taps **Accept agreement**.
+3. On the client's phone, tap **Refresh agreement**. After acceptance appears, tap **Create escrow** and sign the Stellar transaction. Wait for **Escrow created · Not funded**. Tap **Fund escrow**, review the proposed fees, and sign in Varial. Wait for **Funded**. On the worker's phone, tap **Check status**, deliver the work through the agreed channel, and tap **Mark work ready**.
 4. On the client’s phone, tap **Check status** to load the confirmed delivery. Tap **Approve delivery**, then **Release payment** after approval confirms. Check the **Verified payout** section and open the Stellar explorer link to confirm the net USDC transfer and any fee.
-5. Repeat on a separate test job and decline a signature. Confirm ClockIn still shows the last confirmed stage. For recovery, close ClockIn with a pending transaction, reopen the saved job, reconnect the same wallet, and tap **Check status**. Confirm the transaction keeps the same hash and the payment occurs once.
+5. Repeat on a separate test job and decline a signature. Confirm ClockIn still shows the last confirmed stage. For recovery, close ClockIn with a pending transaction, reconnect the same wallet, reopen the saved job, and tap **Check status**. Confirm the transaction keeps the same hash and the payment occurs once.
 
 ## Shared agreement data
 
@@ -145,7 +147,7 @@ protocol fee. The Varial and Android walkthrough is tracked in issue #10.
 
 For a new agreement, save the private terms and copy the worker invitation
 from the job. The HTTPS page lets the worker open ClockIn or copy the job
-reference into **Stellar jobs**. The link shares the reference only. The
+reference into **Contracts → Open Stellar invitation**. The link shares the reference only. The
 worker connects the assigned Testnet wallet to read and accept the agreement.
 
 Acceptance applies to the saved version. To change saved terms, create a new
@@ -160,9 +162,9 @@ operator to reconcile the existing deposit before proceeding.
 
 ### Restore jobs after reinstalling
 
-In **Stellar jobs**, connect the same Testnet wallet and paste the saved
+In **Contracts**, connect the same Testnet wallet. Tap **Open Stellar invitation** and paste the saved
 job reference or escrow address. If the reference is lost, use
-**Restore jobs for this wallet** and load additional pages if needed.
+**Restore jobs from wallet** and load additional pages if needed.
 Choose the saved job and tap **Check status** to reconcile the original
 hash and receipt. Recovery requires the shared API to retain the original
 job records. A restored job can check an existing transaction but does

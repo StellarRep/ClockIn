@@ -7,7 +7,9 @@ import 'package:clockin/core/providers/app_providers.dart';
 import 'package:clockin/main.dart';
 
 void main() {
-  testWidgets('ClockInApp initializes and renders shell smoke test', (WidgetTester tester) async {
+  testWidgets('ClockInApp initializes and renders shell smoke test', (
+    WidgetTester tester,
+  ) async {
     final testDb = AppDatabase(NativeDatabase.memory());
     addTearDown(() async {
       await testDb.close();
@@ -15,52 +17,48 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(testDb),
-        ],
+        overrides: [databaseProvider.overrideWithValue(testDb)],
         child: const ClockInApp(),
       ),
     );
 
     // Verify brand title and navigation destinations
     expect(find.text('ClockIn'), findsWidgets);
+    expect(find.text('Contracts'), findsOneWidget);
     expect(find.text('Connect'), findsOneWidget);
     expect(find.text('Look Up'), findsOneWidget);
-    expect(find.text('Review'), findsNothing);
     expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Review'), findsNothing);
 
     // Cleanly unmount and drain Drift StreamQueryStore cancellation timer
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(Duration.zero);
   });
 
-  testWidgets('App opens on disconnected state directly to the Connect tab (index 2)',
-      (WidgetTester tester) async {
-    final testDb = AppDatabase(NativeDatabase.memory());
-    addTearDown(() async {
-      await testDb.close();
-    });
+  testWidgets(
+    'Disconnected users can browse contracts and open the Connect tab',
+    (WidgetTester tester) async {
+      final testDb = AppDatabase(NativeDatabase.memory());
+      addTearDown(() async {
+        await testDb.close();
+      });
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(testDb),
-        ],
-        child: const ClockInApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [databaseProvider.overrideWithValue(testDb)],
+          child: const ClockInApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    // Verify that the NavigationBar has selectedIndex == 2 (Connect tab)
-    final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-    expect(navBar.selectedIndex, 2);
-
-    // Verify ConnectWalletScreen content is displayed
-    expect(find.text('Zero key custody'), findsOneWidget);
-    expect(find.text('Connect via Mobile Wallet'), findsOneWidget);
-
-    // Cleanly unmount
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(Duration.zero);
-  });
+      final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      expect(navBar.selectedIndex, 0);
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(find.text('Zero key custody'), findsOneWidget);
+      // Cleanly unmount
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(Duration.zero);
+    },
+  );
 }

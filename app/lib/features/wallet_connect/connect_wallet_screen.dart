@@ -27,12 +27,21 @@ import '../../core/widgets/devnet_setup_sheet.dart';
 /// honest "Connecting…" state, since `WalletAdapter.connect()` is one opaque
 /// await with no intermediate stages to report truthfully.
 class ConnectWalletScreen extends ConsumerWidget {
-  const ConnectWalletScreen({super.key});
+  const ConnectWalletScreen({super.key, this.closeOnConnect = false});
+  final bool closeOnConnect;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final walletState = ref.watch(walletStateProvider);
     final walletNotifier = ref.read(walletStateProvider.notifier);
+
+    if (closeOnConnect) {
+      ref.listen(walletStateProvider, (previous, next) {
+        if (previous?.isConnected != true && next.isConnected) {
+          Navigator.of(context).pop();
+        }
+      });
+    }
 
     if (walletState.status == WalletStatus.noWalletFound) {
       return _NoWalletFoundView(onCheckAgain: () => walletNotifier.connect());

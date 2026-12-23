@@ -14,8 +14,10 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
     this.address,
     this.onCopyAddress,
     this.onAvatarTap,
+    this.showSolanaBranding = true,
   });
 
+  final bool showSolanaBranding;
   final String? address;
   final VoidCallback? onCopyAddress;
   final VoidCallback? onAvatarTap;
@@ -56,7 +58,7 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
                   style: AppTypography.headlineSm.copyWith(color: AppColors.primary, height: 1),
                 ),
                 Text(
-                  'SOLANA PASS',
+                  showSolanaBranding ? 'SOLANA PASS' : 'ESCROW',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTypography.labelSm.copyWith(color: AppColors.outline, letterSpacing: 0.8),
@@ -67,7 +69,7 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
         ],
       ),
       actions: [
-        if (!isCompact || address == null)
+        if (showSolanaBranding && (!isCompact || address == null))
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             height: 24,

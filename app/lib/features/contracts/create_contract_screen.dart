@@ -11,11 +11,10 @@ import '../../core/providers/app_providers.dart';
 import '../../core/solana/reputation_errors.dart';
 import '../../core/services/sol_price_service.dart';
 import '../../core/solana/contract_service.dart';
-import '../../core/stellar/stellar_mobile_api.dart';
+import '../wallet_connect/connect_wallet_screen.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/qr_scanner_sheet.dart';
 import 'contract_detail_screen.dart';
-import 'stellar_jobs_screen.dart';
 
 class CreateContractScreen extends ConsumerStatefulWidget {
   final String? initialWorkerAddress;
@@ -920,13 +919,13 @@ class _CreateContractScreenState extends ConsumerState<CreateContractScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            if (StellarMobileApi.isAvailable)
+            if (!wallet.isConnected)
               OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const StellarJobCreateScreen()),
-                ),
-                icon: const Icon(Icons.payments_outlined),
-                label: const Text('Pay with Stellar USDC'),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const ConnectWalletScreen(closeOnConnect: true),
+                )),
+                icon: const Icon(Icons.account_balance_wallet_outlined),
+                label: const Text('Connect Solana wallet'),
               ),
             // Instructions Banner
             Container(
